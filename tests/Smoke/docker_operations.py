@@ -176,6 +176,39 @@ exit(($state['status'] ?? '') === 'completed' && (int) $pdo->query("SELECT count
         else:
             raise RuntimeError("Scheduled worker did not process mail and verify a backup: " + run(["docker", "logs", worker]))
         run(["docker", "rm", "-f", worker])
+        # A tiny temporary backup filesystem forces a real ENOSPC. The failed
+        # run must not erase the last success and must be retried on restart.
+        php("$p='storage/runtime/backup-status.json'; $s=json_decode(file_get_contents($p), true); $s['last_success']='2000-01-01T00:00:00+00:00'; file_put_contents($p, json_encode($s)); file_put_contents('storage/uploads/full-disk.bin', str_repeat('x', 1048576));")
+        run([
+            "docker", "run", "--rm", "--read-only", "--tmpfs", "/tmp",
+            "--tmpfs", "/var/backups/formflow:size=64k,uid=33,gid=33,mode=0700",
+            "-v", volumes[0] + ":/var/www/html/storage",
+            "-v", volumes[1] + ":/var/www/html/config",
+            "--entrypoint", "php", image, "bin/formflow", "backup:scheduled", "--directory=/var/backups/formflow",
+        ], expected=1)
+        backup_state = json.loads(php("echo file_get_contents('storage/runtime/backup-status.json');"))
+        require(backup_state['status'] == 'failed' and backup_state['last_success'] == '2000-01-01T00:00:00+00:00', 'Full backup disk did not report failure or preserve the last success')
+        php("unlink('storage/uploads/full-disk.bin'); require 'vendor/autoload.php'; (new \\formflow\\SqliteSubmissionRepository('storage/submissions.sqlite'))->create('smoke', ['message' => 'restart worker'], null, 'pending_mail');")
+        run([
+            "docker", "run", "-d", "--name", worker, "--read-only", "--tmpfs", "/tmp",
+            "-v", volumes[0] + ":/var/www/html/storage",
+            "-v", volumes[1] + ":/var/www/html/config",
+            "-v", volumes[2] + ":/var/backups/formflow",
+            "--entrypoint", "/bin/sh", image, "/var/www/html/bin/docker-worker",
+        ])
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            result = subprocess.run(["docker", "exec", worker, "php", "-r", """
+$state = @json_decode((string) @file_get_contents('storage/runtime/backup-status.json'), true);
+$pdo = new PDO('sqlite:storage/submissions.sqlite');
+exit(($state['status'] ?? '') === 'completed' && (int) $pdo->query("SELECT count(*) FROM submissions WHERE status = 'pending_mail'")->fetchColumn() === 0 && count(glob('/var/backups/formflow/formflow-*.tar')) === 2 ? 0 : 1);
+"""], capture_output=True, timeout=5)
+            if result.returncode == 0:
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("Worker did not recover after backup disk failure: " + run(["docker", "logs", worker]))
+        run(["docker", "rm", "-f", worker])
         run(["docker", "restart", container])
         wait_ready()
         api("smoke-token", 200, True)

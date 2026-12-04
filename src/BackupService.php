@@ -15,7 +15,7 @@ use RuntimeException;
 final class BackupService
 {
     /** @return array{files:int,bytes:int} */
-    public function create(string $root, string $archivePath, string $databasePath = 'storage/submissions.sqlite'): array
+    public function create(string $root, string $archivePath, string $databasePath = 'storage/submissions.sqlite', ?string $temporaryDirectory = null): array
     {
         $root = realpath($root) ?: throw new RuntimeException('Backup source does not exist.');
         if (file_exists($archivePath) || is_link($archivePath)) {
@@ -43,7 +43,7 @@ final class BackupService
         if (in_array($databaseName, ['.env', 'manifest.json'], true) || str_starts_with($databaseName, 'config/') || str_starts_with($databaseName, 'storage/uploads/')) {
             throw new RuntimeException('Database path overlaps reserved backup contents.');
         }
-        $snapshot = tempnam(sys_get_temp_dir(), 'formflow-snapshot-');
+        $snapshot = tempnam($temporaryDirectory ?? sys_get_temp_dir(), 'formflow-snapshot-');
         if ($snapshot === false) {
             throw new RuntimeException('Cannot create database snapshot.');
         }
