@@ -707,20 +707,36 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
      */
     private function createSearchIndex(): void
     {
-        $searchIndexExists = (bool) $this->pdo
+        $exists = static fn (PDO $pdo): bool => (bool) $pdo
             ->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions_search'")
             ->fetchColumn();
 
-        $this->pdo->exec("CREATE VIRTUAL TABLE IF NOT EXISTS submissions_search USING fts5(x, tokenize = 'trigram')");
-
-        if (!$searchIndexExists) {
-            $this->pdo->exec(
-                "INSERT INTO submissions_search (rowid, x)
-                 SELECT id, form_id || ' ' || status || ' ' || COALESCE(error_message, '') || ' ' || payload
-                 FROM submissions"
-            );
+        if (!$exists($this->pdo)) {
+            // Multiple workers may initialize a legacy database together. Only
+            // one may create and populate the index; recheck under the lock.
+            $this->pdo->exec('BEGIN IMMEDIATE');
+            try {
+                if (!$this->pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions_search'")->fetchColumn()) {
+                    $this->pdo->exec("CREATE VIRTUAL TABLE submissions_search USING fts5(x, tokenize = 'trigram')");
+                    $this->pdo->exec(
+                        "INSERT INTO submissions_search (rowid, x)
+                         SELECT id, form_id || ' ' || status || ' ' || COALESCE(error_message, '') || ' ' || payload
+                         FROM submissions"
+                    );
+                    $this->createSearchTriggers();
+                }
+                $this->pdo->exec('COMMIT');
+            } catch (\Throwable $exception) {
+                $this->pdo->exec('ROLLBACK');
+                throw $exception;
+            }
         }
 
+        $this->createSearchTriggers();
+    }
+
+    private function createSearchTriggers(): void
+    {
         $this->pdo->exec(
             "CREATE TRIGGER IF NOT EXISTS submissions_search_ai AFTER INSERT ON submissions BEGIN
                 INSERT INTO submissions_search (rowid, x)
