@@ -75,6 +75,8 @@ final class FormHandler
         }
 
         $textFields = $this->extractFields($_POST);
+        FormRules::validate($textFields, FormRules::fields($config['field_rules']));
+        $destination = FormRules::destination($textFields, FormRules::routes($config['routing_rules']), $config['recipient'], $config['delivery_channels']);
         $fields = array_merge(
             $textFields,
             $this->extractUploadedFiles($_FILES, $config['uploads'])
@@ -131,7 +133,8 @@ final class FormHandler
                 $ipHash,
                 $this->deferMail ? 'pending_mail' : 'received',
                 $location['country'] ?? null,
-                $location['city'] ?? null
+                $location['city'] ?? null,
+                $destination['recipient']
             );
         } catch (Throwable $exception) {
             $this->deleteStoredUploads($fields);
@@ -142,7 +145,7 @@ final class FormHandler
         if (!$this->deferMail) {
             try {
                 $this->mailService->send(
-                    (string) $config['recipient'],
+                    $destination['recipient'],
                     $config['subject'],
                     SubmissionPayloadFormatter::displayFields($fields)
                 );
@@ -167,7 +170,7 @@ final class FormHandler
             $overrides = is_array($config['notification_overrides'] ?? null)
                 ? $config['notification_overrides']
                 : [];
-            $this->webhookNotifier?->notify($formId, $fields, (array) $config['delivery_channels'], $overrides);
+            $this->webhookNotifier?->notify($formId, $fields, $destination['channels'], $overrides);
         } catch (Throwable $exception) {
             error_log(sprintf('Webhook notification failed for form "%s": %s', $formId, $exception->getMessage()));
         }

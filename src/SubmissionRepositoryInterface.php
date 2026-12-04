@@ -13,7 +13,8 @@ interface SubmissionRepositoryInterface
         ?string $ipHash,
         string $status = 'received',
         ?string $country = null,
-        ?string $city = null
+        ?string $city = null,
+        ?string $deliveryRecipient = null
     ): int;
 
     /**

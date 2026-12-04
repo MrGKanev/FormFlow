@@ -1237,6 +1237,8 @@ final class AdminControllerTest extends TestCase
         $this->assertStringNotContainsString('value="slack" checked', $editPage['body']);
         $this->assertStringNotContainsString('value="telegram" checked', $editPage['body']);
         $this->assertStringNotContainsString('value="generic" checked', $editPage['body']);
+        $this->assertStringContainsString('name="field_rules"', $editPage['body']);
+        $this->assertStringContainsString('name="routing_rules"', $editPage['body']);
         $token = $this->csrfToken();
 
         $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -1253,6 +1255,8 @@ final class AdminControllerTest extends TestCase
             'upload_max_files' => '4',
             'upload_allowed_extensions' => "pdf\nPNG",
             'delivery_channels' => ['discord', 'telegram'],
+            'field_rules' => 'topic | choice | required | 50 | Sales, Support',
+            'routing_rules' => 'topic | Sales | sales@example.com | discord',
             'csrf_token' => $token,
         ];
 
@@ -1269,6 +1273,8 @@ final class AdminControllerTest extends TestCase
             'allowed_extensions' => ['pdf', 'png'],
         ], $forms['newsletter']['uploads']);
         $this->assertSame(['discord', 'telegram'], $forms['newsletter']['delivery_channels']);
+        $this->assertSame('topic | choice | required | 50 | Sales, Support', $forms['newsletter']['field_rules']);
+        $this->assertSame('topic | Sales | sales@example.com | discord', $forms['newsletter']['routing_rules']);
         $this->assertArrayNotHasKey('notification_channels', $forms['newsletter']);
     }
 
@@ -1305,6 +1311,39 @@ final class AdminControllerTest extends TestCase
         $this->assertSame(302, $deleteResult['status']);
         $this->assertNull($submissions->find($id));
         $this->assertNotSame([], $audit->list());
+    }
+
+    public function testInternalNotesAndTagsRequireCsrfAndAreEscaped(): void
+    {
+        $submissions = new SqliteSubmissionRepository(':memory:');
+        $id = $submissions->create('contact', ['name' => 'Ada'], null);
+        $controller = $this->makeController(['203.0.113.10'], $submissions);
+        $this->login($controller);
+        $controller->handle('admin/submissions/' . $id);
+        $token = $this->csrfToken();
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = ['action' => 'internal_notes', 'internal_tags' => 'urgent, lead, urgent', 'internal_notes' => '<script>alert(1)</script>', 'csrf_token' => 'wrong'];
+        self::assertSame(419, $controller->handle('admin/submissions/' . $id . '/action')['status']);
+        self::assertNull($submissions->find($id)['internal_notes']);
+        $_POST['csrf_token'] = $token;
+        self::assertSame(302, $controller->handle('admin/submissions/' . $id . '/action')['status']);
+        self::assertSame(['urgent', 'lead'], json_decode($submissions->find($id)['internal_tags'], true));
+        self::assertStringNotContainsString('alert(1)', $submissions->find($id)['payload']);
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $detail = $controller->handle('admin/submissions/' . $id);
+        self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $detail['body']);
+        self::assertStringNotContainsString('<script>alert(1)</script>', $detail['body']);
+        $dashboard = $controller->handle('admin');
+        self::assertStringContainsString('urgent, lead', $dashboard['body']);
+        $_GET = ['q' => 'urgent'];
+        self::assertStringContainsString('urgent, lead', $controller->handle('admin')['body']);
+        $_GET = ['q' => 'no-such-tag-or-note'];
+        self::assertStringContainsString('No submissions match', $controller->handle('admin')['body']);
+        $_GET = [];
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = ['action' => 'internal_notes', 'internal_tags' => str_repeat('x', 41), 'internal_notes' => 'changed', 'csrf_token' => $token];
+        self::assertSame(422, $controller->handle('admin/submissions/' . $id . '/action')['status']);
+        self::assertSame('<script>alert(1)</script>', $submissions->find($id)['internal_notes']);
     }
 
     public function testCsvSafeCellNeutralizesFormulaInjection(): void

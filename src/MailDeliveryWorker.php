@@ -59,9 +59,10 @@ final class MailDeliveryWorker
             $formId = (string) $submission['form_id'];
             $config = $this->forms[$formId] ?? null;
             $payload = json_decode((string) $submission['payload'], true);
+            $recipient = $submission['delivery_recipient'] ?? ($config['recipient'] ?? null);
 
-            if (!is_array($config) || !is_string($config['recipient'] ?? null)
-                || filter_var($config['recipient'], FILTER_VALIDATE_EMAIL) === false || !is_array($payload)) {
+            if (!is_array($config) || !is_string($recipient)
+                || filter_var($recipient, FILTER_VALIDATE_EMAIL) === false || !is_array($payload)) {
                 $error = !is_array($payload)
                     ? 'Stored submission payload is invalid.'
                     : 'Submission form is missing or has no recipient configured.';
@@ -74,7 +75,7 @@ final class MailDeliveryWorker
             // message must not be reclassified as an SMTP failure by this catch.
             try {
                 $this->mailSender->send(
-                    (string) $config['recipient'],
+                    $recipient,
                     (string) ($config['subject'] ?? 'New form submission'),
                     SubmissionPayloadFormatter::displayFields($payload)
                 );

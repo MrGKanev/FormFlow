@@ -91,6 +91,7 @@ $globalStatus = static fn (string $key): string => (string) ($integrationSetting
             <span>Blocked patterns</span>
             <textarea name="blocked_patterns" rows="3"><?= $value('blocked_patterns') ?></textarea>
         </label>
+        <?php require __DIR__ . '/_form-rules.php'; ?>
         <label>
             <span>Max upload size (MB)</span>
             <input type="number" name="upload_max_file_size_mb" min="1" max="100" value="<?= $value('upload_max_file_size_mb', '10') ?>">

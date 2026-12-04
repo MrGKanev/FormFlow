@@ -7,6 +7,7 @@ namespace formflow\Tests;
 use formflow\FormApiKeyRepositoryInterface;
 use formflow\FormHandler;
 use formflow\GeoLocation;
+use formflow\MailDeliveryWorker;
 use formflow\SqliteFormApiKeyRepository;
 use formflow\SqliteRateLimiter;
 use formflow\SqliteSubmissionRepository;
@@ -117,6 +118,47 @@ final class FormHandlerTest extends TestCase
         $this->assertSame(200, $handler->handle('contact')['status']);
         $this->assertNull($repository->find(1)['geo_country']);
         $this->assertNull($repository->find(1)['geo_city']);
+    }
+
+    public function testValidationRejectsInvalidChoiceBeforeSavingOrSending(): void
+    {
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'Other'];
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $sender = new FakeMailSender();
+        $handler = $this->makeHandler(['contact' => $this->contactForm([
+            'captcha_provider' => 'none',
+            'field_rules' => "topic | choice | required | 50 | Sales, Support",
+        ])], $sender, repository: $repository);
+        try {
+            $handler->handle('contact');
+            self::fail('Expected invalid choice to be rejected.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('topic', $exception->getMessage());
+        }
+        self::assertNull($repository->find(1));
+        self::assertSame([], $sender->sentMessages);
+    }
+
+    public function testConditionalRoutingSurvivesConfigurationChangesInQueue(): void
+    {
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'Sales'];
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $sender = new FakeMailSender();
+        $notifier = new FakeWebhookNotifier();
+        $config = $this->contactForm([
+            'captcha_provider' => 'none',
+            'field_rules' => "topic | choice | required | 50 | Sales, Support",
+            'routing_rules' => "topic | Sales | sales@example.com | slack",
+            'delivery_channels' => ['discord'],
+        ]);
+        $handler = $this->makeHandler(['contact' => $config], $sender, repository: $repository, webhookNotifier: $notifier, deferMail: true);
+        self::assertSame(200, $handler->handle('contact')['status']);
+        self::assertSame(['slack'], $notifier->notifications[0]['channels']);
+        self::assertSame('sales@example.com', $repository->find(1)['delivery_recipient']);
+        $config['recipient'] = 'changed@example.com';
+        $config['routing_rules'] = '';
+        self::assertSame(1, (new MailDeliveryWorker(['contact' => $config], $sender, $repository))->process()['sent']);
+        self::assertSame('sales@example.com', $sender->sentMessages[0]['recipient']);
     }
 
     public function testExplicitDisallowedOriginCannotUseAllowedReferer(): void

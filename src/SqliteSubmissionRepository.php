@@ -7,7 +7,7 @@ namespace formflow;
 use PDO;
 use RuntimeException;
 
-final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
+final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface
 {
     private PDO $pdo;
 
@@ -43,11 +43,12 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
         ?string $ipHash,
         string $status = 'received',
         ?string $country = null,
-        ?string $city = null
+        ?string $city = null,
+        ?string $deliveryRecipient = null
     ): int {
         $statement = $this->pdo->prepare(
-            'INSERT INTO submissions (form_id, payload, ip_hash, status, created_at, mail_attempts, mail_retryable, geo_country, geo_city)
-             VALUES (:form_id, :payload, :ip_hash, :status, :created_at, :mail_attempts, :mail_retryable, :geo_country, :geo_city)'
+            'INSERT INTO submissions (form_id, payload, ip_hash, status, created_at, mail_attempts, mail_retryable, geo_country, geo_city, delivery_recipient)
+             VALUES (:form_id, :payload, :ip_hash, :status, :created_at, :mail_attempts, :mail_retryable, :geo_country, :geo_city, :delivery_recipient)'
         );
 
         $statement->execute([
@@ -59,6 +60,7 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
             'ip_hash' => $ipHash,
             'geo_country' => $country,
             'geo_city' => $city,
+            'delivery_recipient' => $deliveryRecipient,
             'status' => $status,
             'created_at' => Clock::nowIso(),
             'mail_attempts' => in_array($status, ['sent', 'failed'], true) ? 1 : 0,
@@ -66,6 +68,12 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    public function updateInternalNotes(int $submissionId, string $notes, array $tags): void
+    {
+        $statement = $this->pdo->prepare('UPDATE submissions SET internal_notes = :notes, internal_tags = :tags WHERE id = :id');
+        $statement->execute(['notes' => $notes, 'tags' => json_encode($tags, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'id' => $submissionId]);
     }
 
     public function claim(int $submissionId, string $expectedStatus, int $staleAfterSeconds = 900): bool
@@ -602,8 +610,10 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
         }
 
         if ($search !== null && trim($search) !== '') {
-            $conditions[] = 'id IN (SELECT rowid FROM submissions_search WHERE x LIKE :search)';
+            $conditions[] = '(id IN (SELECT rowid FROM submissions_search WHERE x LIKE :search) OR COALESCE(internal_tags, \'\') LIKE :search_tags OR COALESCE(internal_notes, \'\') LIKE :search_notes)';
             $params['search'] = '%' . trim($search) . '%';
+            $params['search_tags'] = $params['search'];
+            $params['search_notes'] = $params['search'];
         }
 
         if ($dateFrom !== null && trim($dateFrom) !== '') {
@@ -650,6 +660,9 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
     private function upgradeSubmissionColumns(): void
     {
         $required = [
+            'delivery_recipient' => 'TEXT',
+            'internal_notes' => 'TEXT',
+            'internal_tags' => 'TEXT',
             'geo_country' => 'TEXT',
             'geo_city' => 'TEXT',
             'reviewed_at' => 'TEXT',

@@ -17,6 +17,8 @@ use InvalidArgumentException;
  *     captcha_provider: string,
  *     require_api_key: bool,
  *     geolocation_enabled: bool,
+ *     field_rules: string,
+ *     routing_rules: string,
  *     rate_limit_per_ip: array{max: int, window_minutes: int},
  *     daily_limit: int,
  *     delivery_channels: list<string>,
@@ -79,6 +81,8 @@ final class FormConfigValidator
             'captcha_provider' => $captchaProvider,
             'require_api_key' => isset($input['require_api_key']),
             'geolocation_enabled' => isset($input['geolocation_enabled']),
+            'field_rules' => self::rulesText($input['field_rules'] ?? '', false),
+            'routing_rules' => self::rulesText($input['routing_rules'] ?? '', true),
             'rate_limit_per_ip' => [
                 'max' => max(1, (int) ($input['rate_limit_max'] ?? 5)),
                 'window_minutes' => max(1, (int) ($input['rate_limit_window'] ?? 10)),
@@ -155,6 +159,8 @@ final class FormConfigValidator
             'captcha_provider' => $captchaProvider,
             'require_api_key' => !empty($config['require_api_key']),
             'geolocation_enabled' => !empty($config['geolocation_enabled']),
+            'field_rules' => self::rulesText($config['field_rules'] ?? '', false),
+            'routing_rules' => self::rulesText($config['routing_rules'] ?? '', true),
             'rate_limit_per_ip' => [
                 'max' => max(1, (int) ($rateLimit['max'] ?? 5)),
                 'window_minutes' => max(1, (int) ($rateLimit['window_minutes'] ?? 10)),
@@ -185,6 +191,20 @@ final class FormConfigValidator
         $normalized['auto_reply'] = self::autoReplyFromConfig($config['auto_reply'] ?? []);
 
         return $normalized;
+    }
+
+    private static function rulesText(mixed $value, bool $routing): string
+    {
+        if (!is_string($value)) {
+            throw new InvalidArgumentException('Rules must be text.');
+        }
+        $text = trim($value);
+        if ($routing) {
+            FormRules::routes($text);
+        } else {
+            FormRules::fields($text);
+        }
+        return $text;
     }
 
     /**

@@ -8,6 +8,7 @@ use formflow\AdminAuth;
 use formflow\AuditLogRepositoryInterface;
 use formflow\MailSenderInterface;
 use formflow\SubmissionRepositoryInterface;
+use formflow\SubmissionNotesRepositoryInterface;
 use formflow\WebhookDeliveryRepositoryInterface;
 final class AdminSubmissionController
 {
@@ -135,6 +136,30 @@ final class AdminSubmissionController
         }
 
         $action = (string) ($_POST['action'] ?? '');
+
+        if ($action === 'internal_notes') {
+            if (!$this->submissions instanceof SubmissionNotesRepositoryInterface) {
+                return $this->htmlResponse(503, '<h1>Internal notes are unavailable.</h1>');
+            }
+            if (!is_string($_POST['internal_notes'] ?? null) || !is_string($_POST['internal_tags'] ?? null)) {
+                return $this->htmlResponse(422, '<h1>Invalid notes or tags.</h1>');
+            }
+            $notes = trim($_POST['internal_notes']);
+            $tagInput = $_POST['internal_tags'];
+            $tags = array_values(array_unique(array_filter(array_map('trim', explode(',', $tagInput)), static fn (string $tag): bool => $tag !== '')));
+            $invalid = mb_strlen($notes) > 5000 || count($tags) > 10;
+            foreach ($tags as $tag) {
+                if (mb_strlen($tag) > 40 || preg_match('/[\x00-\x1F\x7F]/', $tag)) { $invalid = true; }
+            }
+            if ($invalid) {
+                $submission['internal_notes'] = $notes;
+                $submission['internal_tags'] = json_encode($tags, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                return $this->htmlResponse(422, $this->renderer->render('submission', ['submission' => $submission, 'error' => 'Use up to 10 tags of 40 characters and notes of up to 5,000 characters.'], 'Submission #' . $id));
+            }
+            $this->submissions->updateInternalNotes($id, $notes, $tags);
+            $this->recordAudit('submission.internal_notes', 'Updated internal notes and tags for submission #' . $id . '.');
+            return ['status' => 302, 'body' => '', 'redirect' => '/admin/submissions/' . $id];
+        }
 
         if ($action === 'review') {
             $this->submissions->markReviewed($id);

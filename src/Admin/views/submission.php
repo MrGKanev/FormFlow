@@ -54,6 +54,19 @@ $statusClass = 'status-' . preg_replace('/[^a-z0-9_-]+/i', '-', strtolower($subm
     </div>
 </div>
 
+<section class="panel">
+    <div class="section-heading"><h2 id="internal-notes-heading">Internal notes and tags</h2></div>
+    <p class="muted">Visible only to administrators and not included in outgoing notifications.</p>
+    <?php $internalTags = json_decode((string) ($submission['internal_tags'] ?? '[]'), true); ?>
+    <form method="POST" action="/admin/submissions/<?= (int) $submission['id'] ?>/action" aria-labelledby="internal-notes-heading">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="action" value="internal_notes">
+        <label><span>Tags (comma-separated, up to 10)</span><input name="internal_tags" type="text" value="<?= htmlspecialchars(is_array($internalTags) ? implode(', ', array_filter($internalTags, 'is_string')) : '', ENT_QUOTES, 'UTF-8') ?>"></label>
+        <label><span>Internal notes</span><textarea name="internal_notes" rows="4" maxlength="5000"><?= htmlspecialchars((string) ($submission['internal_notes'] ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea></label>
+        <div class="form-actions"><button type="submit">Save notes and tags</button></div>
+    </form>
+</section>
+
 <div class="table-wrap">
     <table class="key-value">
         <tbody>

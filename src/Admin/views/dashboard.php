@@ -84,7 +84,7 @@ $exportQuery = http_build_query([
 <form method="GET" action="/admin" class="filter-form">
     <label>
         <span>Search</span>
-        <span class="search-field"><input type="search" name="q" placeholder="email, name, message, error" value="<?= htmlspecialchars((string) $search, ENT_QUOTES, 'UTF-8') ?>"><kbd>/</kbd></span>
+        <span class="search-field"><input type="search" name="q" placeholder="email, name, message, tags, notes" value="<?= htmlspecialchars((string) $search, ENT_QUOTES, 'UTF-8') ?>"><kbd>/</kbd></span>
     </label>
     <label>
         <span>Form ID</span>
@@ -180,7 +180,7 @@ $exportQuery = http_build_query([
     </div>
     <table>
         <thead>
-            <tr><th><input type="checkbox" data-select-all aria-label="Select all submissions"></th><th>ID</th><th>Form</th><th>Status</th><th>Created</th><th>Action</th></tr>
+            <tr><th><input type="checkbox" data-select-all aria-label="Select all submissions"></th><th>ID</th><th>Form</th><th>Status</th><th>Tags</th><th>Created</th><th>Action</th></tr>
         </thead>
         <tbody>
             <?php foreach ($submissions as $submission): ?>
@@ -191,12 +191,14 @@ $exportQuery = http_build_query([
                     <td><a class="row-link" href="<?= $detailUrl ?>">#<?= (int) $submission['id'] ?></a></td>
                     <td><?= htmlspecialchars((string) $submission['form_id'], ENT_QUOTES, 'UTF-8') ?></td>
                     <td><span class="status-pill <?= htmlspecialchars($statusClass($submissionStatus), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($submissionStatus, ENT_QUOTES, 'UTF-8') ?></span></td>
+                    <?php $tags = json_decode((string) ($submission['internal_tags'] ?? '[]'), true); ?>
+                    <td><?= htmlspecialchars(is_array($tags) ? implode(', ', array_filter($tags, 'is_string')) : '', ENT_QUOTES, 'UTF-8') ?></td>
                     <td><time datetime="<?= htmlspecialchars((string) $submission['created_at'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string) $submission['created_at'], ENT_QUOTES, 'UTF-8') ?></time></td>
                     <td class="actions"><a class="button secondary compact" href="<?= $detailUrl ?>">Open</a></td>
                 </tr>
             <?php endforeach; ?>
             <?php if ($submissions === []): ?>
-                <tr><td colspan="6" class="empty-state">No submissions match the current filters.</td></tr>
+                <tr><td colspan="7" class="empty-state">No submissions match the current filters.</td></tr>
             <?php endif; ?>
         </tbody>
     </table>

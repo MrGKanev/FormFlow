@@ -13,6 +13,15 @@ use PHPUnit\Framework\TestCase;
 
 final class AdminSubmissionServiceTest extends TestCase
 {
+    public function testResendUsesRecipientCapturedAtSubmissionTime(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $id = $repository->create('contact', ['name' => 'Ada'], null, 'failed', null, null, 'sales@example.com');
+        $sender = new FakeMailSender();
+        $service = new AdminSubmissionService($repository, $sender, ['contact' => ['recipient' => 'new@example.com']]);
+        self::assertNull($service->resend($repository->find($id)));
+        self::assertSame('sales@example.com', $sender->sentMessages[0]['recipient']);
+    }
     private function service(SqliteSubmissionRepository $repository, FakeMailSender $sender): AdminSubmissionService
     {
         return new AdminSubmissionService($repository, $sender, ['contact' => ['recipient' => 'hello@example.com']]);

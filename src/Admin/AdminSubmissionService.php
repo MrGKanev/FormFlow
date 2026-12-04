@@ -97,7 +97,7 @@ final class AdminSubmissionService
 
         try {
             $this->mailSender->send(
-                (string) ($config['recipient'] ?? ''),
+                (string) ($claimed['delivery_recipient'] ?? $config['recipient'] ?? ''),
                 (string) ($config['subject'] ?? 'New form submission'),
                 SubmissionPayloadFormatter::displayFields($payload)
             );
