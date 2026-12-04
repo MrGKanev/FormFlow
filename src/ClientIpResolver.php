@@ -38,7 +38,9 @@ final class ClientIpResolver
         }
 
         foreach ($this->trustedHeaders as $header) {
-            $candidate = $this->headerCandidate($server[$header] ?? null);
+            $candidate = $header === 'HTTP_X_FORWARDED_FOR'
+                ? $this->forwardedForCandidate($server[$header] ?? null)
+                : $this->headerCandidate($server[$header] ?? null);
 
             if ($candidate !== null) {
                 return $candidate;
@@ -46,6 +48,28 @@ final class ClientIpResolver
         }
 
         return $remoteAddr;
+    }
+
+    private function forwardedForCandidate(mixed $value): ?string
+    {
+        if (!is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        // A proxy can append to a client-supplied prefix. Only trust the chain
+        // as far as the first address that is not one of our trusted proxies.
+        $candidate = null;
+        foreach (array_reverse(explode(',', $value)) as $part) {
+            $candidate = $this->validIp(trim($part));
+            if ($candidate === null) {
+                return null;
+            }
+            if (!$this->matcher->matches($candidate, $this->trustedProxies)) {
+                return $candidate;
+            }
+        }
+
+        return $candidate;
     }
 
     private function headerCandidate(mixed $value): ?string

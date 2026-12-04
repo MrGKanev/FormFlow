@@ -39,6 +39,26 @@ final class ClientIpResolverTest extends TestCase
         ]));
     }
 
+    public function testForwardedForIgnoresSpoofedPrefixBeforeUntrustedClient(): void
+    {
+        $resolver = new ClientIpResolver(['10.0.0.0/8']);
+
+        $this->assertSame('198.51.100.20', $resolver->resolve([
+            'REMOTE_ADDR' => '10.1.2.3',
+            'HTTP_X_FORWARDED_FOR' => '203.0.113.7, 198.51.100.20, 10.2.3.4',
+        ]));
+    }
+
+    public function testInvalidForwardedForHopCannotBeSkipped(): void
+    {
+        $resolver = new ClientIpResolver(['10.0.0.0/8']);
+
+        $this->assertSame('10.1.2.3', $resolver->resolve([
+            'REMOTE_ADDR' => '10.1.2.3',
+            'HTTP_X_FORWARDED_FOR' => '203.0.113.7, invalid, 10.2.3.4',
+        ]));
+    }
+
     public function testInvalidTrustedHeaderFallsBackToRemoteAddress(): void
     {
         $resolver = new ClientIpResolver(['127.0.0.1']);

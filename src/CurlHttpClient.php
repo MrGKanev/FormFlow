@@ -67,7 +67,13 @@ final class CurlHttpClient
             $curlOptions[CURLOPT_REDIR_PROTOCOLS] = $protocols;
         }
 
-        curl_setopt_array($handle, array_replace($curlOptions, $options));
+        $curlOptions = array_replace($curlOptions, $options);
+        if ($pinnedIps !== []) {
+            // A proxy can resolve the hostname itself and bypass CURLOPT_RESOLVE.
+            // Keep pinned requests direct, including literal IP destinations.
+            $curlOptions[CURLOPT_PROXY] = '';
+        }
+        curl_setopt_array($handle, $curlOptions);
 
         $response = curl_exec($handle);
         $error = curl_error($handle);

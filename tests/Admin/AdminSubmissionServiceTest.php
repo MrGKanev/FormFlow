@@ -116,7 +116,7 @@ final class AdminSubmissionServiceTest extends TestCase
         $row = ['id' => 1, 'form_id' => 'contact', 'status' => 'sent', 'payload' => '{"name":"Ada"}'];
         $repository = $this->createMock(SubmissionRepositoryInterface::class);
         $repository->expects($this->once())->method('claim')->with(1, 'sent')->willReturn(true);
-        $repository->method('find')->with(1)->willReturn($row);
+        $repository->expects($this->atLeastOnce())->method('find')->with(1)->willReturn($row);
         $repository->expects($this->once())->method('markSent')->willThrowException(new RuntimeException('Database unavailable'));
         $repository->expects($this->never())->method('markFailed');
         $sender = new FakeMailSender();

@@ -117,6 +117,7 @@ final class CurlHttpClientTest extends TestCase
         $this->assertTrue(CurlSpy::$options[CURLOPT_RETURNTRANSFER]);
         $this->assertSame(7, CurlSpy::$options[CURLOPT_TIMEOUT]);
         $this->assertSame(3, CurlSpy::$options[CURLOPT_CONNECTTIMEOUT]);
+        $this->assertArrayNotHasKey(CURLOPT_PROXY, CurlSpy::$options);
         $this->assertSame(['statusCode' => 201, 'body' => '{"success":true}', 'error' => ''], $result);
         $this->assertTrue(CurlSpy::$closed);
     }
@@ -132,6 +133,7 @@ final class CurlHttpClientTest extends TestCase
             ['hooks.example.test:8443:93.184.216.34,[2606:4700:4700::1111]'],
             CurlSpy::$options[CURLOPT_RESOLVE]
         );
+        $this->assertSame('', CurlSpy::$options[CURLOPT_PROXY]);
     }
 
     public function testLiteralIpv6DestinationDoesNotNeedDnsOverride(): void
@@ -140,6 +142,7 @@ final class CurlHttpClientTest extends TestCase
 
         $this->assertSame('https://[2606:4700:4700::1111]/incoming', CurlSpy::$url);
         $this->assertArrayNotHasKey(CURLOPT_RESOLVE, CurlSpy::$options);
+        $this->assertSame('', CurlSpy::$options[CURLOPT_PROXY]);
     }
 
     public function testPostPreservesTransportFailureInformation(): void

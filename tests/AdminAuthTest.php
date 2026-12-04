@@ -106,7 +106,7 @@ final class AdminAuthTest extends TestCase
     {
         $_SESSION = [];
         $row = ['id' => 1, 'username' => 'teammate', 'password_hash' => password_hash('password', PASSWORD_BCRYPT, ['cost' => 4]), 'totp_secret' => '', 'created_at' => 'now'];
-        $users = $this->createMock(AdminUserRepositoryInterface::class);
+        $users = $this->createStub(AdminUserRepositoryInterface::class);
         $users->method('findByUsername')->willReturnCallback(static function () use (&$row) { return $row; });
         $auth = $this->storedAuth($users);
         $this->assertSame('ok', $auth->attemptLogin('teammate', 'password', 'ip'));
