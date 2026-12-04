@@ -20,5 +20,38 @@ services:
       retries: 3
     restart: unless-stopped
 
+  worker:
+    build: .
+    entrypoint: ["/bin/sh", "/var/www/html/bin/docker-worker"]
+    depends_on:
+      formflow:
+        condition: service_healthy
+    volumes:
+      - ./storage:/var/www/html/storage
+      - formflow-config:/var/www/html/config
+      - formflow-backups:/var/backups/formflow
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      FORMFLOW_AUTO_BACKUP: ${FORMFLOW_AUTO_BACKUP:-1}
+      FORMFLOW_AUTO_RETENTION: ${FORMFLOW_AUTO_RETENTION:-0}
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  geoipupdate:
+    image: ghcr.io/maxmind/geoipupdate:latest
+    profiles: ["geoip"]
+    environment:
+      GEOIPUPDATE_ACCOUNT_ID: ${GEOIPUPDATE_ACCOUNT_ID:-}
+      GEOIPUPDATE_LICENSE_KEY: ${GEOIPUPDATE_LICENSE_KEY:-}
+      GEOIPUPDATE_EDITION_IDS: GeoLite2-City
+      GEOIPUPDATE_FREQUENCY: 24
+    volumes:
+      - ./storage/geoip:/usr/share/GeoIP
+    restart: unless-stopped
+
 volumes:
   formflow-config:
+  formflow-backups:

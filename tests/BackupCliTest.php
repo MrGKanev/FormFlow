@@ -91,6 +91,37 @@ final class BackupCliTest extends TestCase
         self::assertSame(2, (new PDO('sqlite:' . $database))->query('SELECT count(*) FROM submissions')->fetchColumn());
     }
 
+    public function testScheduledBackupIsVerifiedAndDoesNotRunTwiceWithinADay(): void
+    {
+        $directory = $this->directory . '/backups';
+        mkdir($directory, 0700);
+        $first = $this->runCli(['backup:scheduled', '--directory=' . $directory]);
+        self::assertSame(0, $first['exit'], $first['error']);
+        $result = json_decode($first['output'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertTrue($result['created']);
+        self::assertFileExists($result['archive']);
+        $status = json_decode((string) file_get_contents($this->root . '/storage/runtime/backup-status.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('completed', $status['status']);
+        self::assertNotEmpty($status['last_success']);
+        $second = $this->runCli(['backup:scheduled', '--directory=' . $directory]);
+        self::assertSame(0, $second['exit'], $second['error']);
+        self::assertFalse(json_decode($second['output'], true, flags: JSON_THROW_ON_ERROR)['created']);
+        self::assertCount(1, glob($directory . '/*.tar') ?: []);
+    }
+
+    public function testScheduledBackupFailureIsVisibleAndDoesNotLeaveAnArchive(): void
+    {
+        $directory = $this->directory . '/backups';
+        mkdir($directory, 0700);
+        unlink($this->root . '/storage/uploads/document.txt');
+        $result = $this->runCli(['backup:scheduled', '--directory=' . $directory]);
+        self::assertSame(1, $result['exit']);
+        self::assertSame([], glob($directory . '/*.tar') ?: []);
+        $status = json_decode((string) file_get_contents($this->root . '/storage/runtime/backup-status.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('failed', $status['status']);
+        self::assertNull($status['last_success']);
+    }
+
     public function testCliRejectsOverwriteAndNonemptyRestore(): void
     {
         $archive = $this->directory . '/backup.tar';

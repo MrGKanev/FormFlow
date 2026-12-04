@@ -26,7 +26,8 @@ def require(condition, message):
 def verify(image):
     suffix = uuid.uuid4().hex[:12]
     container = "formflow-smoke-" + suffix
-    volumes = ["formflow-storage-" + suffix, "formflow-config-" + suffix]
+    worker = "formflow-worker-" + suffix
+    volumes = ["formflow-storage-" + suffix, "formflow-config-" + suffix, "formflow-backup-" + suffix]
 
     def php(code, *arguments):
         return run(["docker", "exec", container, "php", "-r", code, *arguments])
@@ -154,11 +155,33 @@ file_put_contents('.env', str_replace('MAIL_FROM=no-reply@example.test', 'MAIL_F
         require('attempted=0' in cli('mail:work'), 'Automatic worker bypassed the new waiting period')
         require('sent=1' in cli('mail:retry-failed'), 'Explicit retry failed after sender repair')
         api('smoke-token', 200, True)
+        php("require 'vendor/autoload.php'; (new \\formflow\\SqliteSubmissionRepository('storage/submissions.sqlite'))->create('smoke', ['message' => 'scheduled worker'], null, 'pending_mail');")
+        run([
+            "docker", "run", "-d", "--name", worker, "--read-only", "--tmpfs", "/tmp",
+            "-v", volumes[0] + ":/var/www/html/storage",
+            "-v", volumes[1] + ":/var/www/html/config",
+            "-v", volumes[2] + ":/var/backups/formflow",
+            "--entrypoint", "/bin/sh", image, "/var/www/html/bin/docker-worker",
+        ])
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            result = subprocess.run(["docker", "exec", worker, "php", "-r", """
+$state = @json_decode((string) @file_get_contents('storage/runtime/backup-status.json'), true);
+$pdo = new PDO('sqlite:storage/submissions.sqlite');
+exit(($state['status'] ?? '') === 'completed' && (int) $pdo->query("SELECT count(*) FROM submissions WHERE status = 'pending_mail'")->fetchColumn() === 0 && count(glob('/var/backups/formflow/*.tar')) === 1 ? 0 : 1);
+"""], capture_output=True, timeout=5)
+            if result.returncode == 0:
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("Scheduled worker did not process mail and verify a backup: " + run(["docker", "logs", worker]))
+        run(["docker", "rm", "-f", worker])
         run(["docker", "restart", container])
         wait_ready()
         api("smoke-token", 200, True)
         print("Docker operations passed: read-only runtime, mail/heartbeat, API auth/status, full backup/restore, bounded mail retries, restart persistence.")
     finally:
+        subprocess.run(["docker", "rm", "-f", worker], capture_output=True, timeout=30)
         subprocess.run(["docker", "rm", "-f", container], capture_output=True, timeout=30)
         for volume in volumes:
             subprocess.run(["docker", "volume", "rm", volume], capture_output=True, timeout=30)

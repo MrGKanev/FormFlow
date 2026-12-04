@@ -97,7 +97,7 @@ final class WorkerHeartbeat
 
     private function path(string $worker): string
     {
-        if (!in_array($worker, ['mail', 'webhooks'], true)) {
+        if (!in_array($worker, ['mail', 'webhooks', 'backup'], true)) {
             throw new RuntimeException('Unknown worker.');
         }
         return $this->directory() . '/' . $worker . '-status.json';

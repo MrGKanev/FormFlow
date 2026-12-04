@@ -1,5 +1,6 @@
 .git
 .env
+.env.geoip
 .phpunit.result.cache
 vendor
 storage/*.sqlite

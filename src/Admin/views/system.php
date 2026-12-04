@@ -20,7 +20,7 @@ $badge = static function (string $label, string|int $value): string {
 
     return 'danger';
 };
-$isLongValue = static fn (string $label): bool => in_array($label, ['database_path', 'mail_worker_last_run', 'webhook_worker_last_run', 'mail_worker_last_success', 'webhook_worker_last_success'], true);
+$isLongValue = static fn (string $label): bool => in_array($label, ['database_path', 'mail_worker_last_run', 'webhook_worker_last_run', 'mail_worker_last_success', 'webhook_worker_last_success', 'backup_last_verified'], true);
 ?>
 <div class="page-header">
     <div>

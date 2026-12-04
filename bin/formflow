@@ -6,6 +6,7 @@ declare(strict_types=1);
 use formflow\CurlWebhookTransport;
 use formflow\AppVersion;
 use formflow\BackupService;
+use formflow\ScheduledBackup;
 use formflow\DeliveryAlertNotifier;
 use formflow\DeliveryMonitor;
 use formflow\WorkerHeartbeat;
@@ -125,6 +126,7 @@ function cliUsage(): void
     fwrite(STDERR, "  php bin/formflow webhooks:retry [--limit=100]\n");
     fwrite(STDERR, "  php bin/formflow backup:create --output=/private/backup.tar\n");
     fwrite(STDERR, "  php bin/formflow backup:restore --input=/private/backup.tar --target=/empty/directory\n");
+    fwrite(STDERR, "  php bin/formflow backup:scheduled --directory=/private/backups\n");
     fwrite(STDERR, "  php bin/formflow delivery:status\n");
     fwrite(STDERR, "  php bin/formflow delivery:check [--notify]\n");
     fwrite(STDERR, "  Optional: --root=/path/to/application\n");
@@ -146,6 +148,13 @@ try {
         $output = cliRequiredOption($argv, 'output');
         $summary = (new BackupService())->create($root, $output, $databasePath);
         echo json_encode(['archive' => $output] + $summary, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        exit(0);
+    }
+
+    if ($command === 'backup:scheduled') {
+        $directory = cliRequiredOption($argv, 'directory');
+        $summary = (new ScheduledBackup($root, $directory))->run($databasePath);
+        echo json_encode($summary, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . PHP_EOL;
         exit(0);
     }
 
@@ -181,6 +190,9 @@ try {
 
     if ($command === 'retention:prune') {
         $days = cliPositiveIntegerOption($argv, 'days', (string) (getenv('RETENTION_DAYS') ?: '180'));
+        if (!is_file($databasePath)) {
+            throw new RuntimeException('Submission database is unavailable.');
+        }
         $deleted = (new SqliteSubmissionRepository($databasePath, cliUploadDirectory($root)))->deleteOlderThan($days);
         echo 'Deleted ' . $deleted . ' submissions older than ' . $days . ' days.' . PHP_EOL;
         exit(0);
@@ -189,6 +201,9 @@ try {
     if ($command === 'mail:work' || $command === 'mail:retry-failed') {
         $limit = cliPositiveIntegerOption($argv, 'limit', '100');
         $activeWorker = 'mail';
+        if (!is_file($databasePath)) {
+            throw new RuntimeException('Submission database is unavailable.');
+        }
         $heartbeat->started($activeWorker);
         $configuredForms = require $root . '/config/forms.php';
         $forms = array_merge($configuredForms, (new SqliteFormRepository($databasePath))->all());
@@ -220,6 +235,9 @@ try {
     if ($command === 'webhooks:retry') {
         $limit = cliPositiveIntegerOption($argv, 'limit', '100');
         $activeWorker = 'webhooks';
+        if (!is_file($databasePath)) {
+            throw new RuntimeException('Submission database is unavailable.');
+        }
         $heartbeat->started($activeWorker);
         $summary = (new WebhookDeliveryWorker(
             new SqliteWebhookDeliveryRepository($databasePath),

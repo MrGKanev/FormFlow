@@ -22,9 +22,9 @@ RUN composer install --no-dev --prefer-dist --no-interaction --no-progress --opt
 COPY . .
 COPY deploy/apache-formflow.conf /etc/apache2/sites-available/000-default.conf
 
-RUN mkdir -p storage/uploads storage/runtime \
+RUN mkdir -p storage/uploads storage/runtime /var/backups/formflow \
     && ln -s storage/runtime/.env .env \
-    && chown -R www-data:www-data storage config \
+    && chown -R www-data:www-data storage config /var/backups/formflow \
     && chown -h www-data:www-data .env
 
 USER www-data

@@ -1,5 +1,6 @@
 /vendor/
 /.env
+/.env.geoip
 /storage/*.sqlite
 /storage/*.sqlite-shm
 /storage/*.sqlite-wal

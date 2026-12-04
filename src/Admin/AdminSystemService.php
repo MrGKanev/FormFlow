@@ -7,6 +7,7 @@ namespace formflow\Admin;
 use formflow\Clock;
 use formflow\DeliveryMonitor;
 use formflow\SubmissionRepositoryInterface;
+use formflow\WorkerHeartbeat;
 use formflow\WebhookDeliveryRepositoryInterface;
 
 final class AdminSystemService
@@ -35,6 +36,7 @@ final class AdminSystemService
         $pendingMail = $this->submissions->count(null, 'pending_mail');
         $pendingWebhooks = $this->webhookDeliveries?->countByStatus('pending') ?? 0;
         $delivery = DeliveryMonitor::fromEnvironment($this->submissions, $this->webhookDeliveries, $this->root)->snapshot();
+        $backup = (new WorkerHeartbeat($this->root))->read('backup');
 
         return [
             'php_version' => PHP_VERSION,
@@ -62,6 +64,8 @@ final class AdminSystemService
             'webhook_worker_status' => $delivery['webhooks']['worker_status'],
             'failed_webhooks' => $delivery['webhooks']['failed'],
             'delivery_health' => $delivery['healthy'] ? 'Healthy' : 'Needs attention',
+            'backup_last_verified' => is_string($backup['last_success'] ?? null) ? $backup['last_success'] : 'Never',
+            'backup_status' => is_string($backup['status'] ?? null) ? $backup['status'] : 'never',
             'forms' => $this->formCount,
             'trusted_proxies' => count($settings->lines('trusted_proxies')),
         ];
@@ -86,6 +90,16 @@ final class AdminSystemService
 
         if ($this->databaseWasRecreatedDuringAdminSession) {
             $warnings[] = 'Database file was missing during this admin session and has been recreated empty. Restore a backup if this was not intentional.';
+        }
+
+        $backup = (new WorkerHeartbeat($this->root))->read('backup');
+        $backupTime = is_string($backup['last_success'] ?? null) ? strtotime($backup['last_success']) : false;
+        if (($backup['status'] ?? null) === 'failed') {
+            $warnings[] = 'The last scheduled backup failed verification or creation.';
+        } elseif ($backupTime === false) {
+            $warnings[] = 'No verified scheduled backup has been recorded.';
+        } elseif ($backupTime < time() - 172800) {
+            $warnings[] = 'The last verified scheduled backup is over 48 hours old.';
         }
 
         if ($this->uploadServingPolicy() === 'Missing deny rule') {

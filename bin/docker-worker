@@ -1,0 +1,23 @@
+#!/bin/sh
+set -u
+cd /var/www/html
+last_retention_day=''
+trap 'exit 0' TERM INT
+
+while :; do
+    if [ -f storage/runtime/.env ]; then
+        php bin/formflow mail:work --limit=100 || true
+        php bin/formflow webhooks:retry --limit=100 || true
+        if [ "${FORMFLOW_AUTO_BACKUP:-1}" = 1 ]; then
+            php bin/formflow backup:scheduled --directory=/var/backups/formflow || true
+        fi
+        if [ "${FORMFLOW_AUTO_RETENTION:-0}" = 1 ]; then
+            today=$(date -u +%F)
+            if [ "$today" != "$last_retention_day" ]; then
+                if php bin/formflow retention:prune; then last_retention_day=$today; fi
+            fi
+        fi
+    fi
+    sleep 60 &
+    wait "$!" || exit 0
+done

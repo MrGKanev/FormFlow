@@ -70,4 +70,16 @@ final class AdminSystemServiceTest extends TestCase
         self::assertStringContainsString('mail: no recent successful worker run.', $warnings);
         self::assertSame(1, $service->status()['pending_mail']);
     }
+
+    public function testBackupStatusAndFailureAreVisible(): void
+    {
+        $heartbeat = new WorkerHeartbeat($this->root);
+        $heartbeat->completed('backup', ['failed' => 0]);
+        $lastSuccess = $heartbeat->read('backup')['last_success'];
+        $heartbeat->failed('backup');
+        $service = $this->service();
+        self::assertSame($lastSuccess, $service->status()['backup_last_verified']);
+        self::assertSame('failed', $service->status()['backup_status']);
+        self::assertStringContainsString('last scheduled backup failed', implode(' ', $service->warnings()));
+    }
 }
