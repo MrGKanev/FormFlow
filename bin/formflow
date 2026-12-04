@@ -7,6 +7,7 @@ use formflow\CurlWebhookTransport;
 use formflow\AppVersion;
 use formflow\BackupService;
 use formflow\ScheduledBackup;
+use formflow\OperationLock;
 use formflow\DeliveryAlertNotifier;
 use formflow\DeliveryMonitor;
 use formflow\WorkerHeartbeat;
@@ -28,6 +29,18 @@ $root = realpath(cliOption($argv, 'root', dirname(__DIR__)));
 if ($root === false || !is_dir($root)) {
     fwrite(STDERR, '--root must be an existing application directory.' . PHP_EOL);
     exit(2);
+}
+
+$command = $argv[1] ?? '';
+if ($command !== '--version' && $command !== 'version') {
+    try {
+        // Backups take the exclusive lock before reading configuration. Every
+        // other CLI operation shares the lock with HTTP and other workers.
+        $operationLock = OperationLock::acquire($root, in_array($command, ['backup:create', 'backup:scheduled'], true), 60);
+    } catch (Throwable $exception) {
+        fwrite(STDERR, $exception->getMessage() . PHP_EOL);
+        exit(1);
+    }
 }
 
 if (is_file($root . '/.env')) {
@@ -132,7 +145,6 @@ function cliUsage(): void
     fwrite(STDERR, "  Optional: --root=/path/to/application\n");
 }
 
-$command = $argv[1] ?? '';
 $databasePath = cliDatabasePath($root);
 $heartbeat = new WorkerHeartbeat($root);
 $activeWorker = null;

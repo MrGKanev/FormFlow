@@ -209,6 +209,44 @@ exit(($state['status'] ?? '') === 'completed' && (int) $pdo->query("SELECT count
         else:
             raise RuntimeError("Worker did not recover after backup disk failure: " + run(["docker", "logs", worker]))
         run(["docker", "rm", "-f", worker])
+        # A real HTTP request waits behind a backup lock, while health stays live.
+        holder = subprocess.Popen([
+            "docker", "exec", "-i", container, "php", "-r",
+            "require 'vendor/autoload.php'; $lock=\\formflow\\OperationLock::acquire(getcwd(), true); echo \"locked\\n\"; fflush(STDOUT); fgets(STDIN);",
+        ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        request = None
+        waiting_worker = None
+        try:
+            require(holder.stdout.readline().strip() == "locked", "Unable to acquire test backup lock")
+            request = subprocess.Popen([
+                "docker", "exec", container, "php", "-r", """
+$c=curl_init('http://127.0.0.1/');
+curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8]);
+curl_exec($c);
+exit(curl_getinfo($c, CURLINFO_RESPONSE_CODE) === 200 ? 0 : 1);
+"""], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            waiting_worker = subprocess.Popen(["docker", "exec", container, "php", "bin/formflow", "mail:work"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            time.sleep(0.5)
+            require(request.poll() is None, "HTTP request did not wait for the backup lock")
+            require(waiting_worker.poll() is None, "Mail worker did not wait for the backup lock")
+            wait_ready()
+            holder.stdin.write("release\n")
+            holder.stdin.flush()
+            holder.communicate(timeout=10)
+            _, request_error = request.communicate(timeout=10)
+            require(request.returncode == 0, "HTTP request did not resume after backup: " + request_error)
+            _, worker_error = waiting_worker.communicate(timeout=10)
+            require(waiting_worker.returncode == 0, "Mail worker did not resume after backup: " + worker_error)
+        finally:
+            if request is not None and request.poll() is None:
+                request.kill()
+                request.communicate()
+            if waiting_worker is not None and waiting_worker.poll() is None:
+                waiting_worker.kill()
+                waiting_worker.communicate()
+            if holder.poll() is None:
+                holder.kill()
+                holder.communicate()
         run(["docker", "restart", container])
         wait_ready()
         api("smoke-token", 200, True)

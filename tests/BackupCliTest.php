@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace formflow\Tests;
 
 use formflow\Admin\AdminBackupService;
+use formflow\OperationLock;
 use formflow\SqliteFormRepository;
 use formflow\SqliteSubmissionRepository;
 use PDO;
@@ -236,6 +237,56 @@ final class BackupCliTest extends TestCase
             self::assertSame('attachment content', file_get_contents($target . '/storage/uploads/document.txt'));
         } finally {
             if ($writer->inTransaction()) { $writer->exec('ROLLBACK'); }
+        }
+    }
+
+    public function testBackupWaitsForActiveOperationBeforeReadingDataAndConfiguration(): void
+    {
+        $archive = $this->directory . '/coordinated.tar';
+        $lock = OperationLock::acquire($this->root, false);
+        $environment = getenv();
+        unset($environment['DATABASE_PATH']);
+        $script = <<<'PHP'
+$script = $argv[1];
+$_SERVER['argv'] = array_slice($argv, 1);
+echo "ready\n";
+fflush(STDOUT);
+require $script;
+PHP;
+        $process = proc_open([PHP_BINARY, '-r', $script, dirname(__DIR__) . '/bin/formflow', 'backup:create', '--output=' . $archive, '--root=' . $this->root], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $environment);
+        self::assertIsResource($process);
+        try {
+            stream_set_timeout($pipes[1], 10);
+            self::assertSame("ready\n", fgets($pipes[1]));
+            usleep(200000);
+            self::assertTrue(proc_get_status($process)['running']);
+            self::assertFileDoesNotExist($archive);
+
+            // These represent one in-flight request changing all three resources.
+            file_put_contents($this->root . '/config/forms.php', '<?php return ["revision" => 2];');
+            file_put_contents($this->root . '/storage/uploads/document.txt', 'updated attachment');
+            $this->submissions->create('contact', ['message' => 'after update'], null);
+            $lock->release();
+
+            $output = stream_get_contents($pipes[1]);
+            $error = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), $error . $output);
+            $process = null;
+            $target = $this->directory . '/coordinated-restore';
+            $result = $this->runCli(['backup:restore', '--input=' . $archive, '--target=' . $target]);
+            self::assertSame(0, $result['exit'], $result['error']);
+            self::assertSame(['revision' => 2], require $target . '/config/forms.php');
+            self::assertSame('updated attachment', file_get_contents($target . '/storage/uploads/document.txt'));
+            self::assertSame(2, (int) (new PDO('sqlite:' . $target . '/storage/submissions.sqlite'))->query('SELECT COUNT(*) FROM submissions')->fetchColumn());
+        } finally {
+            $lock->release();
+            if (is_resource($process)) {
+                proc_terminate($process, 9);
+                foreach ($pipes as $pipe) { if (is_resource($pipe)) { fclose($pipe); } }
+                proc_close($process);
+            }
         }
     }
 
