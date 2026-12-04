@@ -41,11 +41,13 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
         string $formId,
         array $payload,
         ?string $ipHash,
-        string $status = 'received'
+        string $status = 'received',
+        ?string $country = null,
+        ?string $city = null
     ): int {
         $statement = $this->pdo->prepare(
-            'INSERT INTO submissions (form_id, payload, ip_hash, status, created_at, mail_attempts, mail_retryable)
-             VALUES (:form_id, :payload, :ip_hash, :status, :created_at, :mail_attempts, :mail_retryable)'
+            'INSERT INTO submissions (form_id, payload, ip_hash, status, created_at, mail_attempts, mail_retryable, geo_country, geo_city)
+             VALUES (:form_id, :payload, :ip_hash, :status, :created_at, :mail_attempts, :mail_retryable, :geo_country, :geo_city)'
         );
 
         $statement->execute([
@@ -55,6 +57,8 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
                 JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
             ),
             'ip_hash' => $ipHash,
+            'geo_country' => $country,
+            'geo_city' => $city,
             'status' => $status,
             'created_at' => Clock::nowIso(),
             'mail_attempts' => in_array($status, ['sent', 'failed'], true) ? 1 : 0,
@@ -646,6 +650,8 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface
     private function upgradeSubmissionColumns(): void
     {
         $required = [
+            'geo_country' => 'TEXT',
+            'geo_city' => 'TEXT',
             'reviewed_at' => 'TEXT',
             'locked_at' => 'TEXT',
             'mail_attempted_at' => 'TEXT',

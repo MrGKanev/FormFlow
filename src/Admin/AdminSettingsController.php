@@ -119,6 +119,31 @@ final class AdminSettingsController
         return $this->htmlResponse(200, $this->renderIntegrations(null, [], ($_GET['saved'] ?? null) === '1'));
     }
 
+    /** @return array<string, mixed> */
+    public function geoipImport(): array
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            return $this->htmlResponse(405, '<h1>Method not allowed.</h1>');
+        }
+
+        if (!$this->verifyCsrfToken()) {
+            return $this->htmlResponse(419, '<h1>Invalid CSRF token.</h1>');
+        }
+
+        try {
+            $upload = $_FILES['geoip_database'] ?? null;
+            if (!is_array($upload)) {
+                throw new InvalidArgumentException('Choose a MaxMind .mmdb file to import.');
+            }
+            (new GeoIpDatabaseManager($this->root))->importUploaded($upload);
+            $this->recordAudit('integrations.geoip', 'Imported MaxMind geolocation database.');
+        } catch (InvalidArgumentException $exception) {
+            return $this->htmlResponse(422, $this->renderIntegrations($exception->getMessage(), [], false));
+        }
+
+        return ['status' => 302, 'body' => '', 'redirect' => '/admin/integrations?geoip_saved=1'];
+    }
+
     /** @param array<string, mixed> $values */
     private function renderSettings(
         ?string $error,
@@ -158,6 +183,8 @@ final class AdminSettingsController
             'saved' => $saved,
             'settings' => $values !== [] ? array_merge($this->currentSettings(), $values) : $this->currentSettings(),
             'csrfToken' => $_SESSION['csrf_token'],
+            'geoipInstalled' => is_file($this->root . '/storage/geoip/GeoLite2.mmdb'),
+            'geoipSaved' => ($_GET['geoip_saved'] ?? null) === '1',
         ], 'Integrations');
     }
 

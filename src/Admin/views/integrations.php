@@ -3,6 +3,8 @@
 /** @var bool $saved */
 /** @var array<string, mixed> $settings */
 /** @var string $csrfToken */
+/** @var bool $geoipInstalled */
+/** @var bool $geoipSaved */
 $value = static fn (string $key): string => htmlspecialchars((string) ($settings[$key] ?? ''), ENT_QUOTES, 'UTF-8');
 ?>
 <div class="page-header">
@@ -17,6 +19,10 @@ $value = static fn (string $key): string => htmlspecialchars((string) ($settings
 
 <?php if ($saved): ?>
     <p class="banner success">Integrations saved.</p>
+<?php endif; ?>
+
+<?php if ($geoipSaved): ?>
+    <p class="banner success">Geolocation database imported.</p>
 <?php endif; ?>
 
 <?php if ($error !== null): ?>
@@ -58,3 +64,16 @@ $value = static fn (string $key): string => htmlspecialchars((string) ($settings
     </div>
     <div class="form-actions settings-actions"><button type="submit">Save integrations</button></div>
 </form>
+
+<section class="panel">
+    <div class="section-heading"><h2 id="geoip-heading">MaxMind geolocation</h2></div>
+    <p><?= $geoipInstalled ? 'A local geolocation database is installed.' : 'No geolocation database is installed.' ?></p>
+    <p class="muted">Importing a database does not enable geolocation. Enable it separately in each form's settings; it is off by default. Existing IP hashes cannot be used to locate old submissions.</p>
+    <p class="muted">Download a GeoLite2 City or Country database in MMDB format from your <a href="https://www.maxmind.com/en/geolite-free-ip-geolocation-data" target="_blank" rel="noopener noreferrer">MaxMind account</a>, extract the .mmdb file, and import it here. Replace it regularly to keep it current. Maximum file size: 128 MiB; your server upload limits may be lower.</p>
+    <form method="post" action="/admin/integrations/geoip" enctype="multipart/form-data" aria-labelledby="geoip-heading">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+        <label><span>MaxMind database (.mmdb)</span><input type="file" name="geoip_database" accept=".mmdb" required></label>
+        <div class="form-actions"><button type="submit">Import database</button></div>
+    </form>
+    <p class="muted">This product includes GeoLite data created by <a href="https://www.maxmind.com/" target="_blank" rel="noopener noreferrer">MaxMind</a>.</p>
+</section>

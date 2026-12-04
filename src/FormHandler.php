@@ -28,7 +28,8 @@ final class FormHandler
         private readonly string $uploadDirectory = '',
         private readonly ?CaptchaVerifierInterface $captchaVerifier = null,
         private readonly ?string $clientIp = null,
-        private readonly bool $deferMail = false
+        private readonly bool $deferMail = false,
+        private readonly ?GeoLocation $geoLocation = null
     ) {
     }
 
@@ -55,13 +56,16 @@ final class FormHandler
         $this->assertApiKey($formId, !empty($config['require_api_key']));
 
         if (!empty($_POST['_website'])) {
-            try {
-                $honeypotFields = $this->extractFields($_POST);
-            } catch (InvalidArgumentException) {
-                $honeypotFields = [];
-            }
+            if ($this->rateLimiter->reserveBlockedLog($formId)) {
+                try {
+                    $honeypotFields = $this->extractFields($_POST);
+                } catch (InvalidArgumentException) {
+                    $honeypotFields = [];
+                }
 
-            $this->repository->create($formId, $honeypotFields, $ipHash, 'blocked_honeypot');
+                $location = !empty($config['geolocation_enabled']) ? $this->geoLocation?->lookup($this->clientIp()) : null;
+                $this->repository->create($formId, $honeypotFields, $ipHash, 'blocked_honeypot', $location['country'] ?? null, $location['city'] ?? null);
+            }
 
             return HttpResponse::json(
                 200,
@@ -83,7 +87,10 @@ final class FormHandler
 
             if ($spamFilter->isSpam(SubmissionPayloadFormatter::displayFields($fields))) {
                 $this->deleteStoredUploads($fields);
-                $this->repository->create($formId, $textFields, $ipHash, 'blocked_spam');
+                if ($this->rateLimiter->reserveBlockedLog($formId)) {
+                    $location = !empty($config['geolocation_enabled']) ? $this->geoLocation?->lookup($this->clientIp()) : null;
+                    $this->repository->create($formId, $textFields, $ipHash, 'blocked_spam', $location['country'] ?? null, $location['city'] ?? null);
+                }
 
                 return HttpResponse::json(
                     200,
@@ -117,11 +124,14 @@ final class FormHandler
                 return $rateLimitResponse;
             }
 
+            $location = !empty($config['geolocation_enabled']) ? $this->geoLocation?->lookup($this->clientIp()) : null;
             $submissionId = $this->repository->create(
                 $formId,
                 $fields,
                 $ipHash,
-                $this->deferMail ? 'pending_mail' : 'received'
+                $this->deferMail ? 'pending_mail' : 'received',
+                $location['country'] ?? null,
+                $location['city'] ?? null
             );
         } catch (Throwable $exception) {
             $this->deleteStoredUploads($fields);

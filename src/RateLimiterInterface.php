@@ -6,7 +6,10 @@ namespace formflow;
 
 interface RateLimiterInterface
 {
-    /** Atomically records a hit and returns the exceeded limit, if any.
+    /** Reserve one of the bounded daily slots for recording a blocked submission. */
+    public function reserveBlockedLog(string $formId): bool;
+
+    /** Atomically records an allowed hit and returns the exceeded limit, if any.
      * @return 'ip'|'daily'|null
      */
     public function consume(string $formId, ?string $ipHash, int $windowMinutes, int $ipMaximum, int $dailyMaximum): ?string;

@@ -275,7 +275,7 @@ final class AdminAuthTest extends TestCase
         $this->assertSame('ok', $auth->attemptLogin('admin', 'correct-password', null));
         $this->assertSame('ok', $auth->attemptLogin('admin', 'correct-password', null));
         $this->assertSame('locked', $auth->attemptLogin('admin', 'correct-password', null));
-        $this->assertSame(3, $rateLimiter->countRecentHitsByIp('admin_login', null, 15));
+        $this->assertSame(2, $rateLimiter->countRecentHitsByIp('admin_login', null, 15));
     }
 
     public function testLockoutIsScopedPerIpHash(): void

@@ -169,7 +169,8 @@ final class AppFactory
                 'friendly_captcha_site_key' => getenv('FRIENDLY_CAPTCHA_SITE_KEY') ?: '',
             ]),
             $clientIp,
-            (getenv('MAIL_DELIVERY_MODE') ?: 'sync') === 'queue'
+            (getenv('MAIL_DELIVERY_MODE') ?: 'sync') === 'queue',
+            new GeoLocation($this->root . '/storage/geoip/GeoLite2.mmdb')
         );
     }
 

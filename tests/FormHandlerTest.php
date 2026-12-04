@@ -6,6 +6,7 @@ namespace formflow\Tests;
 
 use formflow\FormApiKeyRepositoryInterface;
 use formflow\FormHandler;
+use formflow\GeoLocation;
 use formflow\SqliteFormApiKeyRepository;
 use formflow\SqliteRateLimiter;
 use formflow\SqliteSubmissionRepository;
@@ -64,7 +65,8 @@ final class FormHandlerTest extends TestCase
         string $uploadDirectory = '',
         ?WebhookNotifierInterface $webhookNotifier = null,
         ?FakeCaptchaVerifier $captchaVerifier = null,
-        bool $deferMail = false
+        bool $deferMail = false,
+        ?GeoLocation $geoLocation = null
     ): FormHandler {
         return new FormHandler(
             $forms,
@@ -78,8 +80,43 @@ final class FormHandlerTest extends TestCase
             $uploadDirectory,
             $captchaVerifier,
             null,
-            $deferMail
+            $deferMail,
+            $geoLocation
         );
+    }
+
+    public function testSubmissionStoresLocationWithoutStoringRawIp(): void
+    {
+        $_SERVER['REMOTE_ADDR'] = '81.2.69.160';
+        $_POST = ['email' => 'ada@example.com'];
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $handler = $this->makeHandler(
+            ['contact' => $this->contactForm(['captcha_provider' => 'none', 'geolocation_enabled' => true])],
+            repository: $repository,
+            geoLocation: new GeoLocation(__DIR__ . '/Fixtures/GeoIP2-City-Test.mmdb')
+        );
+
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $row = $repository->find(1);
+        $this->assertSame('United Kingdom', $row['geo_country']);
+        $this->assertSame('London', $row['geo_city']);
+        $this->assertNotSame('81.2.69.160', $row['ip_hash']);
+        $this->assertStringNotContainsString('81.2.69.160', json_encode($row, JSON_THROW_ON_ERROR));
+    }
+
+    public function testLocationIsOffByDefaultEvenWithDatabaseInstalled(): void
+    {
+        $_SERVER['REMOTE_ADDR'] = '81.2.69.160';
+        $_POST = ['email' => 'ada@example.com'];
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $handler = $this->makeHandler(
+            ['contact' => $this->contactForm(['captcha_provider' => 'none'])],
+            repository: $repository,
+            geoLocation: new GeoLocation(__DIR__ . '/Fixtures/GeoIP2-City-Test.mmdb')
+        );
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $this->assertNull($repository->find(1)['geo_country']);
+        $this->assertNull($repository->find(1)['geo_city']);
     }
 
     public function testExplicitDisallowedOriginCannotUseAllowedReferer(): void
@@ -583,6 +620,35 @@ final class FormHandlerTest extends TestCase
 
         $row = $repository->find(1);
         $this->assertSame('blocked_honeypot', $row['status']);
+    }
+
+    public function testBlockedLogBudgetIsSharedAcrossSpamTypesAndDoesNotConsumeDeliveryQuota(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $limiter = new SqliteRateLimiter(':memory:');
+        $sender = new FakeMailSender();
+        $handler = $this->makeHandler(['contact' => $this->contactForm([
+            'captcha_provider' => 'none',
+            'blocked_patterns' => ['viagra'],
+            'daily_limit' => 1,
+        ])], $sender, repository: $repository, rateLimiter: $limiter);
+
+        for ($i = 0; $i < 202; $i++) {
+            // Alternating types and IPs must not bypass the form-wide budget.
+            $_SERVER['REMOTE_ADDR'] = '198.51.100.' . (($i % 200) + 1);
+            $_POST = $i % 2 === 0
+                ? ['name' => 'Bot', '_website' => 'https://spam.example']
+                : ['email' => 'bot@example.com', 'message' => 'viagra'];
+            self::assertSame(200, $handler->handle('contact')['status']);
+        }
+
+        self::assertSame(100, $repository->count('contact', 'blocked_honeypot'));
+        self::assertSame(100, $repository->count('contact', 'blocked_spam'));
+        self::assertSame(0, $limiter->countRecentHitsForForm('contact', 1440));
+        $_POST = ['email' => 'ada@example.com', 'message' => 'Hello'];
+        self::assertSame(200, $handler->handle('contact')['status']);
+        self::assertCount(1, $sender->sentMessages);
+        self::assertSame(1, $limiter->countRecentHitsForForm('contact', 1440));
     }
 
     public function testInvalidEmailThrowsInvalidArgumentException(): void

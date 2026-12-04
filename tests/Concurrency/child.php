@@ -13,7 +13,7 @@ use formflow\WebhookDeliveryWorker;
 use formflow\WebhookTransportInterface;
 
 [$script, $mode, $database, $output] = $argv;
-$repository = str_starts_with($mode, 'webhook') ? new SqliteWebhookDeliveryRepository($database) : (in_array($mode, ['rate', 'locked-rate'], true) ? new SqliteRateLimiter($database) : new SqliteSubmissionRepository($database));
+$repository = str_starts_with($mode, 'webhook') ? new SqliteWebhookDeliveryRepository($database) : (in_array($mode, ['rate', 'locked-rate', 'blocked-log'], true) ? new SqliteRateLimiter($database) : new SqliteSubmissionRepository($database));
 echo "ready\n";
 fflush(STDOUT);
 if (trim((string) fgets(STDIN)) !== 'go') {
@@ -42,6 +42,10 @@ if ($mode === 'crash') {
 if ($mode === 'rate' || $mode === 'locked-rate') {
     if ($mode === 'locked-rate') { echo "attempting\n"; fflush(STDOUT); }
     echo json_encode($repository->consume('contact', 'ip', 10, 3, 100)) . "\n";
+    exit(0);
+}
+if ($mode === 'blocked-log') {
+    echo json_encode($repository->reserveBlockedLog('contact')) . "\n";
     exit(0);
 }
 $mail = new class($output) implements MailSenderInterface {

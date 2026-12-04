@@ -9,6 +9,8 @@ use RuntimeException;
 
 final class SqliteRateLimiter implements RateLimiterInterface
 {
+    private const BLOCKED_LOG_DAILY_MAXIMUM = 200;
+
     private PDO $pdo;
 
     public function __construct(string $databasePath)
@@ -36,19 +38,41 @@ final class SqliteRateLimiter implements RateLimiterInterface
         $this->createSchema();
     }
 
+    public function reserveBlockedLog(string $formId): bool
+    {
+        // A single atomic upsert bounds storage even when requests arrive from
+        // many IPs at once. Rejected reservations do not create hit records.
+        $statement = $this->pdo->prepare(
+            'INSERT INTO blocked_log_budget (form_id, day, used)
+             VALUES (:form_id, :day, 1)
+             ON CONFLICT(form_id) DO UPDATE SET
+                 day = excluded.day,
+                 used = CASE WHEN day = excluded.day THEN used + 1 ELSE 1 END
+             WHERE day <> excluded.day OR used < :maximum'
+        );
+        $statement->bindValue(':form_id', $formId);
+        $statement->bindValue(':day', gmdate('Y-m-d', Clock::nowTimestamp()));
+        $statement->bindValue(':maximum', self::BLOCKED_LOG_DAILY_MAXIMUM, PDO::PARAM_INT);
+        $statement->execute();
+
+        return $statement->rowCount() === 1;
+    }
+
     /** @return 'ip'|'daily'|null */
     public function consume(string $formId, ?string $ipHash, int $windowMinutes, int $ipMaximum, int $dailyMaximum): ?string
     {
-        // Reserve the writer lock before recording/counting so simultaneous
-        // requests see a distinct position in the limit window.
+        // Check and reserve under the same writer lock. Rejected requests do
+        // not use delivery quota or grow the hit table without bound.
         $this->pdo->exec('BEGIN IMMEDIATE');
         try {
-            $this->hit($formId, $ipHash);
             $exceeded = null;
-            if ($this->countRecentHitsByIp($formId, $ipHash, $windowMinutes) > $ipMaximum) {
+            if ($this->countRecentHitsByIp($formId, $ipHash, $windowMinutes) >= $ipMaximum) {
                 $exceeded = 'ip';
-            } elseif ($this->countRecentHitsForForm($formId, 1440) > $dailyMaximum) {
+            } elseif ($this->countRecentHitsForForm($formId, 1440) >= $dailyMaximum) {
                 $exceeded = 'daily';
+            }
+            if ($exceeded === null) {
+                $this->hit($formId, $ipHash);
             }
             $this->pdo->exec('COMMIT');
             return $exceeded;
@@ -136,6 +160,14 @@ final class SqliteRateLimiter implements RateLimiterInterface
 
     private function createSchema(): void
     {
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS blocked_log_budget (
+                form_id TEXT PRIMARY KEY,
+                day TEXT NOT NULL,
+                used INTEGER NOT NULL
+            )'
+        );
+
         $this->pdo->exec(
             'CREATE TABLE IF NOT EXISTS rate_limit_hits (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1071,6 +1071,28 @@ final class AdminControllerTest extends TestCase
         }
     }
 
+    public function testGeoipImportRequiresLoginAndCsrfAndRejectsFakeUploads(): void
+    {
+        $controller = $this->makeController();
+        $this->assertSame(302, $controller->handle('admin/integrations/geoip')['status']);
+        $this->login($controller);
+
+        $this->assertSame(405, $controller->handle('admin/integrations/geoip')['status']);
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = ['csrf_token' => 'invalid'];
+        $this->assertSame(419, $controller->handle('admin/integrations/geoip')['status']);
+
+        $_POST = ['csrf_token' => $this->csrfToken()];
+        $_FILES['geoip_database'] = ['error' => UPLOAD_ERR_OK, 'tmp_name' => __DIR__ . '/../Fixtures/GeoIP2-City-Test.mmdb'];
+        try {
+            $result = $controller->handle('admin/integrations/geoip');
+            $this->assertSame(422, $result['status']);
+            $this->assertStringContainsString('successfully uploaded', $result['body']);
+        } finally {
+            unset($_FILES['geoip_database']);
+        }
+    }
+
     public function testSettingsPostRejectsInvalidBlockedIp(): void
     {
         $files = $this->settingsFiles();

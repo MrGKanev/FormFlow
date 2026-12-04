@@ -12,6 +12,8 @@ RUN apt-get update \
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
+RUN printf 'upload_max_filesize=128M\npost_max_size=130M\n' > /usr/local/etc/php/conf.d/uploads.ini
+
 WORKDIR /var/www/html
 
 COPY composer.json composer.lock ./

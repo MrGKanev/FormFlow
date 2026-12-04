@@ -63,14 +63,15 @@ final class ProcessConcurrencyTest extends TestCase
         self::assertCount(1, file($this->directory . '/sent'));
     }
 
-    public function testAtomicLimiterPreservesBlockedHitsAndDailyLimitAcrossIps(): void
+    public function testRejectedAttemptsDoNotConsumeDailyQuota(): void
     {
         $limiter = new SqliteRateLimiter($this->directory . '/data.sqlite');
         self::assertNull($limiter->consume('contact', null, 10, 1, 3));
         self::assertSame('ip', $limiter->consume('contact', null, 10, 1, 3));
         self::assertNull($limiter->consume('contact', 'different-ip', 10, 1, 3));
-        self::assertSame('daily', $limiter->consume('contact', 'third-ip', 10, 1, 3));
-        self::assertSame(4, $limiter->countRecentHitsForForm('contact', 1440));
+        self::assertNull($limiter->consume('contact', 'third-ip', 10, 1, 3));
+        self::assertSame('daily', $limiter->consume('contact', 'fourth-ip', 10, 1, 3));
+        self::assertSame(3, $limiter->countRecentHitsForForm('contact', 1440));
     }
 
     public function testParallelRateLimitWritesDoNotLoseHits(): void
@@ -80,8 +81,21 @@ final class ProcessConcurrencyTest extends TestCase
         $results = $this->runChildren('rate', $database, '', 8);
         self::assertCount(3, array_filter($results, static fn ($result) => $result === null));
         self::assertCount(5, array_filter($results, static fn ($result) => $result === 'ip'));
-        self::assertSame(8, $limiter->countRecentHitsByIp('contact', 'ip', 10));
-        self::assertSame(8, $limiter->countRecentHitsForForm('contact', 1440));
+        self::assertSame(3, $limiter->countRecentHitsByIp('contact', 'ip', 10));
+        self::assertSame(3, $limiter->countRecentHitsForForm('contact', 1440));
+    }
+
+    public function testParallelBlockedLogsCannotExceedTheFormBudget(): void
+    {
+        $database = $this->directory . '/data.sqlite';
+        $limiter = new SqliteRateLimiter($database);
+        for ($i = 0; $i < 197; $i++) {
+            self::assertTrue($limiter->reserveBlockedLog('contact'));
+        }
+        $results = $this->runChildren('blocked-log', $database, '', 8);
+        self::assertCount(3, array_filter($results, static fn ($result) => $result === true));
+        self::assertCount(5, array_filter($results, static fn ($result) => $result === false));
+        self::assertFalse($limiter->reserveBlockedLog('contact'));
     }
 
     public function testParallelWebhookWorkersDispatchEachDeliveryOnce(): void

@@ -123,6 +123,7 @@ final class AdminController
             'admin/forms/new' => fn (): array => $this->formController()->create(),
             'admin/settings' => fn (): array => $this->settingsController()->settings(),
             'admin/integrations' => fn (): array => $this->settingsController()->integrations(),
+            'admin/integrations/geoip' => fn (): array => $this->settingsController()->geoipImport(),
             'admin/users' => $this->handleUsers(...),
             'admin/audit' => $this->handleAudit(...),
             'admin/backup' => $this->handleBackup(...),

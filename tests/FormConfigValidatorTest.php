@@ -19,6 +19,7 @@ final class FormConfigValidatorTest extends TestCase
         ]);
 
         $this->assertSame('turnstile', $config['captcha_provider']);
+        $this->assertFalse($config['geolocation_enabled']);
         $this->assertSame(['max' => 5, 'window_minutes' => 10], $config['rate_limit_per_ip']);
         $this->assertSame([
             'enabled' => true,
@@ -26,6 +27,16 @@ final class FormConfigValidatorTest extends TestCase
             'max_files' => 3,
             'allowed_extensions' => [],
         ], $config['uploads']);
+    }
+
+    public function testGeolocationCanBeEnabledAndDisabledInFormSettings(): void
+    {
+        $input = ['recipient' => 'hello@example.com', 'allowed_origins' => 'https://example.com', 'geolocation_enabled' => '1'];
+        [, $enabled] = FormConfigValidator::fromAdminInput($input, 'contact');
+        $this->assertTrue(FormConfigValidator::normalize('contact', $enabled)['geolocation_enabled']);
+        unset($input['geolocation_enabled']);
+        [, $disabled] = FormConfigValidator::fromAdminInput($input, 'contact');
+        $this->assertFalse($disabled['geolocation_enabled']);
     }
 
     public function testNormalizesDeliveryChannels(): void

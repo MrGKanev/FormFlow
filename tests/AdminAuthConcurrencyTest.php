@@ -21,6 +21,9 @@ final class AdminAuthConcurrencyTest extends TestCase
 require $argv[1];
 $limiter = new class(new \formflow\SqliteRateLimiter($argv[2])) implements \formflow\RateLimiterInterface {
     public function __construct(private \formflow\SqliteRateLimiter $inner) {}
+    public function reserveBlockedLog(string $form): bool {
+        return $this->inner->reserveBlockedLog($form);
+    }
     public function consume(string $form, ?string $ip, int $window, int $maximum, int $daily): ?string {
         return $this->inner->consume($form, $ip, $window, $maximum, $daily);
     }
@@ -80,7 +83,7 @@ CHILD;
                 self::assertNotFalse($line);
                 $results[] = trim($line);
             }
-            self::assertSame(8, $limiter->countRecentHitsByIp('admin_login', 'shared-ip', 15));
+            self::assertSame(3, $limiter->countRecentHitsByIp('admin_login', 'shared-ip', 15));
             self::assertCount(3, array_filter($results, static fn ($result) => $result === 'ok'));
             self::assertCount(5, array_filter($results, static fn ($result) => $result === 'locked'));
         } finally {

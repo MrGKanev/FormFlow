@@ -159,6 +159,7 @@ $autoReplyEnabled = !empty($values['auto_reply_enabled']);
             <label><span>Window minutes</span><input type="number" name="rate_limit_window" min="1" value="<?= $value('rate_limit_window', '10') ?>"></label>
             <label><span>Daily limit</span><input type="number" name="daily_limit" min="1" value="<?= $value('daily_limit', '200') ?>"></label>
             <label class="checkbox-label"><input type="checkbox" name="require_api_key" value="1"<?= $values === [] || !empty($values['require_api_key']) ? ' checked' : '' ?>><span>Require API key</span></label>
+            <label class="checkbox-label"><input type="checkbox" name="geolocation_enabled" value="1"<?= !empty($values['geolocation_enabled']) ? ' checked' : '' ?>><span>Save approximate country and city (requires a GeoLite database)</span></label>
             <label class="span-2"><span>Blocked patterns</span><textarea name="blocked_patterns" rows="3" placeholder="viagra&#10;&lt;a href="><?= $value('blocked_patterns') ?></textarea></label>
         </div>
     </details>

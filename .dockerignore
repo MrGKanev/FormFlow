@@ -11,3 +11,4 @@ docs/superpowers
 
 storage/runtime/*
 storage/backups/
+storage/geoip/

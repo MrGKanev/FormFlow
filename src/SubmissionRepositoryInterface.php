@@ -11,7 +11,9 @@ interface SubmissionRepositoryInterface
         string $formId,
         array $payload,
         ?string $ipHash,
-        string $status = 'received'
+        string $status = 'received',
+        ?string $country = null,
+        ?string $city = null
     ): int;
 
     /**

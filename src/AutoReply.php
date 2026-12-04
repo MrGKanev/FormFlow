@@ -20,10 +20,11 @@ final class AutoReply
             return null;
         }
 
-        $values = ['form_id' => $formId];
+        $values = [];
         foreach (SubmissionPayloadFormatter::displayFields($fields) as $key => $value) {
             $values[(string) $key] = (string) $value;
         }
+        $values['form_id'] = $formId;
 
         $render = static function (string $template) use ($values): string {
             return (string) preg_replace_callback(

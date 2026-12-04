@@ -88,6 +88,7 @@ final class AdminFormService
             'form_id' => $formId,
             'form_name' => $config['name'],
             'recipient' => $config['recipient'],
+            'geolocation_enabled' => $config['geolocation_enabled'],
             'allowed_origins' => implode(PHP_EOL, $config['allowed_origins']),
             'subject' => $config['subject'],
             'success_redirect' => (string) ($config['success_redirect'] ?? ''),

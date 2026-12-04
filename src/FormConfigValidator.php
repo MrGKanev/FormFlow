@@ -16,6 +16,7 @@ use InvalidArgumentException;
  *     subject: string,
  *     captcha_provider: string,
  *     require_api_key: bool,
+ *     geolocation_enabled: bool,
  *     rate_limit_per_ip: array{max: int, window_minutes: int},
  *     daily_limit: int,
  *     delivery_channels: list<string>,
@@ -77,6 +78,7 @@ final class FormConfigValidator
             'subject' => self::defaultSubject((string) ($input['subject'] ?? '')),
             'captcha_provider' => $captchaProvider,
             'require_api_key' => isset($input['require_api_key']),
+            'geolocation_enabled' => isset($input['geolocation_enabled']),
             'rate_limit_per_ip' => [
                 'max' => max(1, (int) ($input['rate_limit_max'] ?? 5)),
                 'window_minutes' => max(1, (int) ($input['rate_limit_window'] ?? 10)),
@@ -152,6 +154,7 @@ final class FormConfigValidator
             'subject' => self::defaultSubject((string) ($config['subject'] ?? '')),
             'captcha_provider' => $captchaProvider,
             'require_api_key' => !empty($config['require_api_key']),
+            'geolocation_enabled' => !empty($config['geolocation_enabled']),
             'rate_limit_per_ip' => [
                 'max' => max(1, (int) ($rateLimit['max'] ?? 5)),
                 'window_minutes' => max(1, (int) ($rateLimit['window_minutes'] ?? 10)),

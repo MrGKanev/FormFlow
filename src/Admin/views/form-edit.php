@@ -83,6 +83,10 @@ $globalStatus = static fn (string $key): string => (string) ($integrationSetting
             <input type="checkbox" name="require_api_key" value="1"<?= !empty($values['require_api_key']) ? ' checked' : '' ?>>
             <span>Require API key</span>
         </label>
+        <label class="checkbox-label">
+            <input type="checkbox" name="geolocation_enabled" value="1"<?= !empty($values['geolocation_enabled']) ? ' checked' : '' ?>>
+            <span>Save approximate country and city (requires a GeoLite database)</span>
+        </label>
         <label class="span-2">
             <span>Blocked patterns</span>
             <textarea name="blocked_patterns" rows="3"><?= $value('blocked_patterns') ?></textarea>
