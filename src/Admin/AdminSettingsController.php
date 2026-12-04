@@ -183,7 +183,7 @@ final class AdminSettingsController
             'saved' => $saved,
             'settings' => $values !== [] ? array_merge($this->currentSettings(), $values) : $this->currentSettings(),
             'csrfToken' => $_SESSION['csrf_token'],
-            'geoipInstalled' => is_file($this->root . '/storage/geoip/GeoLite2.mmdb'),
+            'geoipDatabase' => \formflow\GeoDatabase::latest($this->root),
             'geoipSaved' => ($_GET['geoip_saved'] ?? null) === '1',
         ], 'Integrations');
     }

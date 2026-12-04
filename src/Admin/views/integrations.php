@@ -3,7 +3,7 @@
 /** @var bool $saved */
 /** @var array<string, mixed> $settings */
 /** @var string $csrfToken */
-/** @var bool $geoipInstalled */
+/** @var array{path: string, type: string, built_at: int}|null $geoipDatabase */
 /** @var bool $geoipSaved */
 $value = static fn (string $key): string => htmlspecialchars((string) ($settings[$key] ?? ''), ENT_QUOTES, 'UTF-8');
 ?>
@@ -67,7 +67,12 @@ $value = static fn (string $key): string => htmlspecialchars((string) ($settings
 
 <section class="panel">
     <div class="section-heading"><h2 id="geoip-heading">MaxMind geolocation</h2></div>
-    <p><?= $geoipInstalled ? 'A local geolocation database is installed.' : 'No geolocation database is installed.' ?></p>
+    <?php if ($geoipDatabase !== null): ?>
+        <p>Installed: <?= htmlspecialchars($geoipDatabase['type'], ENT_QUOTES, 'UTF-8') ?>, built <time datetime="<?= gmdate('c', $geoipDatabase['built_at']) ?>"><?= gmdate('Y-m-d', $geoipDatabase['built_at']) ?> UTC</time>.</p>
+        <?php if ($geoipDatabase['built_at'] < time() - 30 * 86400): ?><p class="banner error">The geolocation database is over 30 days old. Update it to keep location data current.</p><?php endif; ?>
+    <?php else: ?>
+        <p>No valid geolocation database is installed.</p>
+    <?php endif; ?>
     <p class="muted">Importing a database does not enable geolocation. Enable it separately in each form's settings; it is off by default. Existing IP hashes cannot be used to locate old submissions.</p>
     <p class="muted">Download a GeoLite2 City or Country database in MMDB format from your <a href="https://www.maxmind.com/en/geolite-free-ip-geolocation-data" target="_blank" rel="noopener noreferrer">MaxMind account</a>, extract the .mmdb file, and import it here. Replace it regularly to keep it current. Maximum file size: 128 MiB; your server upload limits may be lower.</p>
     <form method="post" action="/admin/integrations/geoip" enctype="multipart/form-data" aria-labelledby="geoip-heading">

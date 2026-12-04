@@ -170,7 +170,7 @@ final class AppFactory
             ]),
             $clientIp,
             (getenv('MAIL_DELIVERY_MODE') ?: 'sync') === 'queue',
-            new GeoLocation($this->root . '/storage/geoip/GeoLite2.mmdb')
+            new GeoLocation(GeoDatabase::latest($this->root)['path'] ?? $this->root . '/storage/geoip/GeoLite2.mmdb')
         );
     }
 
