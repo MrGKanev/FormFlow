@@ -58,6 +58,16 @@ final class AdminExportController
                     }
                     $input['fields'] = preg_split('/[\r\n,]+/', trim($input['fields']), flags: PREG_SPLIT_NO_EMPTY) ?: [];
                     $input['fields'] = array_map('trim', $input['fields']);
+                    foreach (['mapping', 'filters', 'destinations'] as $setting) {
+                        if (!is_string($input[$setting] ?? '')) {
+                            throw new InvalidArgumentException('Mapping, filters and outputs must be text.');
+                        }
+                    }
+                    $input['mapping'] = $this->rules($input['mapping'] ?? '', 'mapping');
+                    $input['filters'] = $this->rules($input['filters'] ?? '', 'filters');
+                    $input['destinations'] = $this->rules($input['destinations'] ?? '', 'destinations');
+                    $input['triggers'] = $input['triggers'] ?? (isset($input['options_controlled']) ? [] : $config['triggers']);
+                    $input['metadata'] = isset($input['options_controlled']) ? !empty($input['metadata']) : $config['metadata'];
                     $config = ExportConfig::normalize($input);
                     $form = $this->forms[$formId];
                     $form['export'] = $config;
@@ -94,4 +104,31 @@ final class AdminExportController
             'csrfToken' => (string) $_SESSION['csrf_token'],
         ], 'Export & Synchronization')];
     }
+    /** @return array<mixed> */
+    private function rules(string $text, string $setting): array
+    {
+        $lines = preg_split('/\R/', $text, flags: PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($lines) > 100 || strlen($text) > 100000) {
+            throw new InvalidArgumentException('Too many export rules.');
+        }
+        $result = [];
+        foreach ($lines as $line) {
+            $parts = array_map('trim', explode('|', $line, $setting === 'filters' ? 3 : 2));
+            if (count($parts) !== ($setting === 'filters' ? 3 : 2)) {
+                throw new InvalidArgumentException('Use the displayed pipe-separated syntax for export rules.');
+            }
+            if ($setting === 'mapping') {
+                if (isset($result[$parts[0]])) {
+                    throw new InvalidArgumentException('Duplicate field mapping.');
+                }
+                $result[$parts[0]] = $parts[1];
+            } elseif ($setting === 'destinations') {
+                $result[] = ['format' => $parts[0], 'filename' => $parts[1]];
+            } else {
+                $result[] = ['field' => $parts[0], 'operator' => $parts[1], 'value' => $parts[2]];
+            }
+        }
+        return $result;
+    }
+
 }

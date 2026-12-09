@@ -369,11 +369,53 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
 
     public function iterateApproved(string $formId): iterable
     {
-        $statement = $this->pdo->prepare("SELECT id, payload FROM submissions WHERE form_id = :form_id AND publication_approval = 'approved' AND status NOT LIKE 'blocked_%' ORDER BY id ASC");
-        $statement->execute(['form_id' => $formId]);
+        return $this->iteratePublic($formId, ExportConfig::normalize(null));
+    }
+
+    public function iteratePublic(string $formId, array $config): iterable
+    {
+        $config = ExportConfig::normalize($config);
+        $where = "form_id = :form_id AND status NOT LIKE 'blocked_%'";
+        $parameters = ['form_id' => $formId];
+        if ($config['approval'] === 'approved') {
+            $where .= " AND publication_approval = 'approved'";
+        }
+        if ($config['date_from'] !== '') {
+            $where .= ' AND created_at >= :date_from';
+            $parameters['date_from'] = $config['date_from'] . 'T00:00:00+00:00';
+        }
+        if ($config['date_to'] !== '') {
+            $where .= ' AND created_at <= :date_to';
+            $parameters['date_to'] = $config['date_to'] . 'T23:59:59+00:00';
+        }
+        $order = 'id';
+        if ($config['sort_by'] !== 'id') {
+            $order = 'json_extract(payload, :sort_path)';
+            $parameters['sort_path'] = '$."' . $config['sort_by'] . '"';
+        }
+        $direction = $config['sort_direction'] === 'desc' ? 'DESC' : 'ASC';
+        $statement = $this->pdo->prepare('SELECT id, payload FROM submissions WHERE ' . $where . ' ORDER BY ' . $order . ' ' . $direction . ', id ' . $direction);
+        $statement->execute($parameters);
         while (($row = $statement->fetch()) !== false) {
             yield $row;
         }
+    }
+
+    public function exportChanges(string $formId): array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM form_export_changes WHERE form_id = :form_id');
+        $statement->execute(['form_id' => $formId]);
+        $row = $statement->fetch() ?: [];
+        unset($row['form_id']);
+        return array_map('intval', $row);
+    }
+
+    public function queueExport(string $formId): void
+    {
+        $statement = $this->pdo->prepare("INSERT INTO form_export_changes (form_id, revision, webhook_revision, changed_at)
+            VALUES (:form_id, 1, 1, unixepoch())
+            ON CONFLICT(form_id) DO UPDATE SET revision = revision + 1, webhook_revision = revision + 1, changed_at = unixepoch()");
+        $statement->execute(['form_id' => $formId]);
     }
 
     /**
@@ -678,6 +720,29 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submissions_form_status_created_at ON submissions(form_id, status, created_at)');
 
         $this->createSearchIndex();
+        $this->createExportChangeTracking();
+    }
+
+    private function createExportChangeTracking(): void
+    {
+        $this->pdo->exec('CREATE TABLE IF NOT EXISTS form_export_changes (
+            form_id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
+            create_revision INTEGER NOT NULL DEFAULT 0, approval_revision INTEGER NOT NULL DEFAULT 0,
+            update_revision INTEGER NOT NULL DEFAULT 0, delete_revision INTEGER NOT NULL DEFAULT 0,
+            webhook_revision INTEGER NOT NULL DEFAULT 0, changed_at INTEGER NOT NULL DEFAULT 0
+        )');
+        foreach ([
+            'create' => ['AFTER INSERT', 'new', ''],
+            'approval' => ['AFTER UPDATE OF publication_approval', 'new', 'WHEN new.publication_approval IS NOT old.publication_approval'],
+            'update' => ['AFTER UPDATE OF payload', 'new', 'WHEN new.payload IS NOT old.payload'],
+            'delete' => ['AFTER DELETE', 'old', ''],
+        ] as $event => [$operation, $row, $condition]) {
+            $this->pdo->exec("CREATE TRIGGER IF NOT EXISTS form_export_$event $operation ON submissions $condition BEGIN
+                INSERT INTO form_export_changes (form_id, revision, {$event}_revision, changed_at)
+                VALUES ($row.form_id, 1, 1, unixepoch())
+                ON CONFLICT(form_id) DO UPDATE SET revision = revision + 1, {$event}_revision = revision + 1, changed_at = unixepoch();
+            END");
+        }
     }
 
     private function upgradeSubmissionColumns(): void

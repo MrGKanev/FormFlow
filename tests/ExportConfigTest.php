@@ -35,6 +35,24 @@ final class ExportConfigTest extends TestCase
         yield [['interval_minutes' => 0]];
         yield [['interval_minutes' => '5abc']];
         yield [['fields' => ['object' => 'name']]];
+        yield [['format' => 'yaml']];
+        yield [['format' => 'csv', 'filename' => 'entries.json']];
+        yield [['fields' => ['name'], 'mapping' => ['email' => 'public_email']]];
+        yield [['fields' => ['name', 'title'], 'mapping' => ['title' => 'name']]];
+        yield [['fields' => ['name'], 'mapping' => ['name' => '<script>']]];
+        yield [['fields' => ['name'], 'filters' => [['field' => 'email', 'operator' => 'eq', 'value' => 'secret']]]];
+        yield [['fields' => ['name'], 'filters' => [['field' => 'name', 'operator' => 'sql', 'value' => 'drop']]]];
+        yield [['fields' => ['name'], 'filters' => [['field' => 'name', 'operator' => 'gt', 'value' => 'NaN']]]];
+        yield [['fields' => ['name'], 'sort_by' => 'email']];
+        yield [['date_from' => '2026-02-31']];
+        yield [['date_from' => '2026-12-01', 'date_to' => '2026-01-01']];
+        yield [['destinations' => [['format' => 'json', 'filename' => 'entries.json']]]];
+        yield [['destinations' => [['format' => 'csv', 'filename' => 'entries.json/entries.csv']]]];
+        yield [['triggers' => ['other']]];
+        yield [['triggers' => ['webhook']]];
+        yield [['webhook_token_env' => 'SMTP_PASSWORD']];
+        yield [['debounce_seconds' => -1]];
+        yield [['null_values' => 'expose']];
     }
 
     #[DataProvider('unsafeConfigs')]

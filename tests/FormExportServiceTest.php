@@ -154,6 +154,113 @@ final class FormExportServiceTest extends TestCase
         self::assertStringNotContainsString('relative_path', $preview);
     }
 
+    private function due(string $formId = 'directory'): void
+    {
+        $path = $this->root . '/storage/runtime/exports/' . hash('sha256', $formId) . '/state.json';
+        $state = json_decode(file_get_contents($path), true);
+        $state['next_run'] = 0;
+        file_put_contents($path, json_encode($state, JSON_THROW_ON_ERROR));
+    }
+
+    public function testMappingFiltersSortingApprovalAndNullHandling(): void
+    {
+        foreach ([['name' => 'B', 'score' => '20', 'empty' => '', 'missing' => null], ['name' => 'A', 'score' => '10'], ['name' => 'C', 'score' => '5']] as $payload) {
+            $this->submissions->create('directory', $payload, null);
+        }
+        $config = $this->config([
+            'fields' => ['name', 'score', 'empty', 'missing'], 'approval' => 'all',
+            'mapping' => ['name' => 'title'], 'filters' => [['field' => 'score', 'operator' => 'gte', 'value' => '10']],
+            'sort_by' => 'name', 'sort_direction' => 'asc', 'null_values' => 'omit', 'empty_values' => 'omit',
+        ]);
+        $state = $this->service->run('directory', $config);
+        $data = json_decode(file_get_contents($this->root . '/' . $state['output']), true);
+        self::assertSame([['title' => 'A', 'score' => '10'], ['title' => 'B', 'score' => '20']], $data['entries']);
+        self::assertSame(2, $state['record_count']);
+        $config['date_from'] = '2000-01-01';
+        $config['date_to'] = '2000-01-02';
+        self::assertSame(0, $this->service->run('directory', $config)['record_count']);
+    }
+
+    public function testSelectedEventsAreCoalescedAndRateLimitedIncludingRawUpdatesAndDeletion(): void
+    {
+        $first = $this->approve();
+        $config = $this->config(['triggers' => ['create', 'approval', 'update', 'delete'], 'debounce_seconds' => 0]);
+        self::assertSame('exported', $this->service->run('directory', $config, scheduled: true)['result']);
+        $second = $this->submissions->create('directory', ['name' => 'second'], null);
+        self::assertSame('not_due', $this->service->run('directory', $config, scheduled: true)['result']);
+        $this->due();
+        self::assertSame('unchanged', $this->service->run('directory', $config, scheduled: true)['result']);
+        $this->submissions->setApproval($second, 'approved');
+        $this->due();
+        self::assertSame(2, $this->service->run('directory', $config, scheduled: true)['record_count']);
+        $pdo = new PDO('sqlite:' . $this->root . '/submissions.sqlite');
+        $pdo->exec("UPDATE submissions SET payload = '{\"name\":\"changed\"}' WHERE id = $first");
+        $this->due();
+        $changed = $this->service->run('directory', $config, scheduled: true);
+        self::assertSame('exported', $changed['result']);
+        self::assertStringContainsString('changed', file_get_contents($this->root . '/' . $changed['output']));
+        $this->submissions->markReviewed($first);
+        $this->due();
+        self::assertSame('not_due', $this->service->run('directory', $config, scheduled: true)['result']);
+        $this->submissions->delete($second);
+        $this->due();
+        self::assertSame(1, $this->service->run('directory', $config, scheduled: true)['record_count']);
+        self::assertSame(1, (int) $pdo->query('SELECT COUNT(*) FROM form_export_changes')->fetchColumn());
+    }
+
+    public function testDebouncingAndManualOnlyMode(): void
+    {
+        $this->approve();
+        $config = $this->config(['triggers' => ['create'], 'debounce_seconds' => 3600]);
+        $this->service->run('directory', $config, scheduled: true);
+        $this->approve('another');
+        $this->due();
+        self::assertSame('debouncing', $this->service->run('directory', $config, scheduled: true)['result']);
+        $config['triggers'] = [];
+        self::assertSame('not_due', $this->service->run('directory', $config, scheduled: true)['result']);
+        self::assertSame(2, $this->service->run('directory', $config)['record_count']);
+    }
+
+    public function testAdditionalFormatsUseTheSameMappedSnapshot(): void
+    {
+        $this->approve('A & <B>');
+        $config = $this->config(['fields' => ['name'], 'mapping' => ['name' => 'title'], 'destinations' => [
+            ['format' => 'csv', 'filename' => 'entries.csv'], ['format' => 'xml', 'filename' => 'entries.xml'], ['format' => 'jsonl', 'filename' => 'entries.jsonl'],
+        ]]);
+        $state = $this->service->run('directory', $config);
+        self::assertCount(4, $state['files']);
+        foreach ($state['files'] as $file) {
+            self::assertSame(1, $file['record_count']);
+            self::assertFileExists($this->root . '/' . $file['output']);
+        }
+        $base = $this->root . '/storage/exports/' . hash('sha256', 'directory');
+        self::assertStringContainsString('title', file_get_contents($base . '/entries.csv'));
+        self::assertStringContainsString('A &amp; &lt;B&gt;', file_get_contents($base . '/entries.xml'));
+        $lines = file($base . '/entries.jsonl', FILE_IGNORE_NEW_LINES);
+        self::assertSame(['title' => 'A & <B>'], json_decode($lines[0], true));
+        self::assertSame(1, json_decode($lines[1], true)['_metadata']['total_records']);
+        self::assertSame('unchanged', $this->service->run('directory', $config)['result']);
+    }
+
+    public function testVolatileTimestampDoesNotRewriteOrCommitUnchangedData(): void
+    {
+        $this->approve();
+        $config = $this->config(['timestamp' => true]);
+        $state = $this->service->run('directory', $config);
+        $path = $this->root . '/' . $state['output'];
+        $data = json_decode(file_get_contents($path), true);
+        $data['exported_at'] = '2000-01-01T00:00:00+00:00';
+        file_put_contents($path, json_encode($data, JSON_THROW_ON_ERROR));
+        $statePath = $this->root . '/storage/runtime/exports/' . hash('sha256', 'directory') . '/state.json';
+        $state['files'][$config['filename']]['checksum'] = hash_file('sha256', $path);
+        file_put_contents($statePath, json_encode($state, JSON_THROW_ON_ERROR));
+        self::assertSame('unchanged', $this->service->run('directory', $config)['result']);
+        self::assertSame('2000-01-01T00:00:00+00:00', json_decode(file_get_contents($path), true)['exported_at']);
+        $this->approve('new entry');
+        self::assertSame('exported', $this->service->run('directory', $config)['result']);
+        self::assertNotSame('2000-01-01T00:00:00+00:00', json_decode(file_get_contents($path), true)['exported_at']);
+    }
+
     private function git(array $arguments): string
     {
         $process = proc_open(['git', ...$arguments], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -189,6 +296,21 @@ SH);
         putenv('FORMFLOW_GIT_SSH_COMMAND=' . $script);
         putenv('FORMFLOW_TEST_REMOTE=' . $remote);
         return $remote;
+    }
+
+    public function testMultipleOutputsAreCommittedTogetherAndLocalExportKeepsSyncPending(): void
+    {
+        $remote = $this->remote();
+        $this->approve();
+        $config = $this->config(['repository' => 'git@example.com:site.git', 'triggers' => ['approval'], 'debounce_seconds' => 0, 'destinations' => [['format' => 'csv', 'filename' => 'entries.csv']]]);
+        $local = $this->service->run('directory', $config);
+        self::assertTrue($local['sync_pending']);
+        $this->due();
+        $pushed = $this->service->run('directory', $config, true, true);
+        self::assertSame('pushed', $pushed['result']);
+        self::assertFalse($pushed['sync_pending']);
+        self::assertSame("data/catalog/entries.json\ndata/entries.csv", $this->git(['--git-dir=' . $remote, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'main']));
+        self::assertSame('2', $this->git(['--git-dir=' . $remote, 'rev-list', '--count', 'main']));
     }
 
     public function testHttpsCredentialsAreProvidedByAskpassWithoutBeingStored(): void

@@ -84,6 +84,25 @@ final class AppRouter
             return;
         }
 
+        if (preg_match('#^api/exports/([a-z0-9][a-z0-9_-]{1,63})/trigger$#D', $formId, $matches)) {
+            $controller = new ExportTriggerController(
+                function (): array {
+                    if (!$this->factory->databaseFileExists()) {
+                        throw new \RuntimeException('Export database is unavailable.');
+                    }
+                    return $this->factory->forms();
+                },
+                fn (): SubmissionApprovalRepositoryInterface => new SqliteSubmissionRepository($this->factory->databasePath())
+            );
+            $response = $controller->handle($matches[1], (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
+            http_response_code($response->status);
+            foreach ($response->headers as $name => $value) {
+                header($name . ': ' . $value);
+            }
+            echo json_encode($response->body, JSON_THROW_ON_ERROR);
+            return;
+        }
+
         if ($formId === 'api/analytics') {
             $controller = new AnalyticsApiController(
                 function (): SubmissionRepositoryInterface {

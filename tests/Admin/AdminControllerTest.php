@@ -1294,12 +1294,14 @@ final class AdminControllerTest extends TestCase
             $this->login($controller);
             self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
             $_SERVER['REQUEST_METHOD'] = 'POST';
-            $_POST = ['action' => 'save', 'export' => ['enabled' => '1', 'fields' => 'name']];
+            $_POST = ['action' => 'save', 'export' => ['enabled' => '1', 'fields' => 'name', 'mapping' => 'name | title', 'filters' => 'name | contains | script', 'destinations' => 'csv | entries.csv']];
             self::assertSame(419, $controller->handle('admin/forms/contact/exports')['status']);
             self::assertSame([], $repository->all());
             $_POST['csrf_token'] = $this->csrfToken();
             self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
             self::assertSame(['name'], $repository->all()['contact']['export']['fields']);
+            self::assertSame(['name' => 'title'], $repository->all()['contact']['export']['mapping']);
+            self::assertSame([['filename' => 'entries.csv', 'format' => 'csv']], $repository->all()['contact']['export']['destinations']);
             $controller = $this->makeController(submissions: $submissions, forms: $repository->all(), formRepository: $repository, root: $root);
             $_SERVER['REQUEST_METHOD'] = 'GET';
             $this->login($controller);
@@ -1313,6 +1315,7 @@ final class AdminControllerTest extends TestCase
             self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
             $state = (new \formflow\FormExportService($root, $submissions))->status('contact');
             self::assertSame(1, $state['record_count']);
+            self::assertCount(2, $state['files']);
             $_POST = ['recipient' => 'changed@example.com', 'allowed_origins' => 'https://example.com', 'csrf_token' => $this->csrfToken()];
             self::assertSame(302, $controller->handle('admin/forms/contact/edit')['status']);
             self::assertSame(['name'], $repository->all()['contact']['export']['fields']);

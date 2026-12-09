@@ -22,8 +22,9 @@ final class GitExportSync
         $this->git($config, ['ls-remote', '--exit-code', '--heads', $config['repository'], 'refs/heads/' . $config['branch']]);
     }
 
-    /** @param array<string, mixed> $config */
-    public function sync(string $formId, array $config, string $file, int $count): bool
+    /** @param array<string, mixed> $config
+     * @param string|array<string, string> $file */
+    public function sync(string $formId, array $config, string|array $file, int $count): bool
     {
         $config = ExportConfig::normalize($config);
         if ($config['repository'] === '') {
@@ -41,16 +42,24 @@ final class GitExportSync
         $this->git($config, ['fetch', '--depth=1', '--no-tags', 'origin', $config['branch']], $parent);
         // Rebuild a rejected local commit from the remote head; never force push.
         $this->git($config, ['checkout', '--force', '--detach', 'FETCH_HEAD'], $parent);
-        $relative = ($config['target_directory'] === '' ? '' : $config['target_directory'] . '/') . $config['filename'];
-        $destination = ExportFiles::path($parent, $relative);
-        ExportFiles::copy($file, $destination);
-        $this->git($config, ['add', '--', $relative], $parent);
-        $changed = $this->git($config, ['diff', '--cached', '--quiet', '--exit-code', '--', $relative], $parent, true);
+        $files = is_string($file) ? [$config['filename'] => $file] : $file;
+        $relativePaths = [];
+        foreach ($files as $filename => $source) {
+            $relative = ($config['target_directory'] === '' ? '' : $config['target_directory'] . '/') . $filename;
+            $destination = ExportFiles::path($parent, $relative);
+            ExportFiles::copy($source, $destination);
+            $relativePaths[] = $relative;
+        }
+        if ($relativePaths === []) {
+            throw new RuntimeException('No export files to synchronize.');
+        }
+        $this->git($config, ['add', '--', ...$relativePaths], $parent);
+        $changed = $this->git($config, ['diff', '--cached', '--quiet', '--exit-code', '--', ...$relativePaths], $parent, true);
         if ($changed === 0) {
             return false;
         }
         $message = strtr($config['commit_message'], ['{form_id}' => $formId, '{count}' => (string) $count, '{date}' => gmdate('Y-m-d')]);
-        $this->git($config, ['-c', 'user.name=FormFlow', '-c', 'user.email=formflow@localhost', 'commit', '--no-gpg-sign', '--only', '-m', $message, '--', $relative], $parent);
+        $this->git($config, ['-c', 'user.name=FormFlow', '-c', 'user.email=formflow@localhost', 'commit', '--no-gpg-sign', '--only', '-m', $message, '--', ...$relativePaths], $parent);
         $this->git($config, ['push', 'origin', 'HEAD:refs/heads/' . $config['branch']], $parent);
         return true;
     }

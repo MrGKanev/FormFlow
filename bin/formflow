@@ -143,6 +143,7 @@ function cliUsage(): void
     fwrite(STDERR, "  php bin/formflow delivery:status\n");
     fwrite(STDERR, "  php bin/formflow delivery:check [--notify]\n");
     fwrite(STDERR, "  php bin/formflow exports:work\n");
+    fwrite(STDERR, "  php bin/formflow exports:status [--form=contact]\n");
     fwrite(STDERR, "  php bin/formflow exports:run --form=contact [--sync]\n");
     fwrite(STDERR, "  Optional: --root=/path/to/application\n");
 }
@@ -246,28 +247,43 @@ try {
         exit($summary['failed'] > 0 ? 1 : 0);
     }
 
-    if ($command === 'exports:work' || $command === 'exports:run') {
+    if (in_array($command, ['exports:work', 'exports:run', 'exports:status'], true)) {
         if (!is_file($databasePath)) {
             throw new RuntimeException('Submission database is unavailable.');
+        }
+        if ($command === 'exports:work') {
+            $activeWorker = 'exports';
+            $heartbeat->started($activeWorker);
         }
         $configuredForms = require $root . '/config/forms.php';
         $forms = array_merge($configuredForms, (new SqliteFormRepository($databasePath))->all());
         $service = new \formflow\FormExportService($root, new SqliteSubmissionRepository($databasePath));
-        $formId = $command === 'exports:run' ? cliRequiredOption($argv, 'form') : null;
+        $formId = $command === 'exports:run' ? cliRequiredOption($argv, 'form') : (cliOption($argv, 'form', '') ?: null);
         if ($formId !== null && !isset($forms[$formId])) {
             throw new RuntimeException('Form not found.');
         }
         $failed = false;
+        $summary = ['attempted' => 0, 'failed' => 0, 'skipped' => 0];
         foreach ($formId === null ? $forms : [$formId => $forms[$formId]] as $id => $config) {
             try {
+                if ($command === 'exports:status') {
+                    echo json_encode(['form_id' => $id, 'enabled' => !empty($config['export']['enabled']), 'state' => $service->status($id), 'worker' => $heartbeat->read('exports')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+                    continue;
+                }
                 $result = $service->run($id, $config['export'] ?? [], $command === 'exports:work' || in_array('--sync', $argv, true), $command === 'exports:work');
                 echo json_encode(['form_id' => $id, 'result' => $result['result']], JSON_THROW_ON_ERROR) . PHP_EOL;
                 $failed = $failed || $result['result'] === 'failed';
+                $summary[in_array($result['result'], ['disabled', 'not_due', 'debouncing', 'busy'], true) ? 'skipped' : 'attempted']++;
+                $summary['failed'] += $result['result'] === 'failed' ? 1 : 0;
             } catch (Throwable) {
                 // Continue other forms without printing credentials from configuration errors.
                 fwrite(STDERR, 'Export failed for form ' . $id . '.' . PHP_EOL);
                 $failed = true;
+                $summary['failed']++;
             }
+        }
+        if ($command === 'exports:work') {
+            $heartbeat->completed('exports', $summary);
         }
         exit($failed ? 1 : 0);
     }

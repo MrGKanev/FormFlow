@@ -77,6 +77,28 @@ final class PublicRoutesTest extends TestCase
         self::assertStringNotContainsString('private text', $output);
     }
 
+    public function testExportWebhookRoutesQueueAuthenticatedRequestsAndDoNotCreateMissingDatabase(): void
+    {
+        file_put_contents($this->root . '/.env', "APP_ENV='test'\n");
+        $environment = ['DATABASE_PATH' => 'storage/submissions.sqlite', 'FORMFLOW_EXPORT_WEBHOOK_TEST' => 'example-token'];
+        [$exit, $output, $error] = $this->request('/api/exports/directory/trigger', ['REQUEST_METHOD' => 'POST', 'HTTP_AUTHORIZATION' => 'Bearer example-token'], [], $this->root, $environment, true);
+        self::assertSame(0, $exit, $error);
+        self::assertSame(503, json_decode($output, true)['status']);
+        self::assertFileDoesNotExist($this->root . '/storage/submissions.sqlite');
+        mkdir($this->root . '/config');
+        file_put_contents($this->root . '/config/forms.php', '<?php return [];');
+        $repository = new SqliteSubmissionRepository($this->root . '/storage/submissions.sqlite');
+        $forms = new \formflow\SqliteFormRepository($this->root . '/storage/submissions.sqlite');
+        $forms->create('directory', ['recipient' => 'owner@example.com', 'export' => ['enabled' => true, 'fields' => ['name'], 'triggers' => ['webhook'], 'webhook_token_env' => 'FORMFLOW_EXPORT_WEBHOOK_TEST']]);
+        foreach ([['wrong', 401], ['example-token', 202]] as [$token, $expected]) {
+            [$exit, $output, $error] = $this->request('/api/exports/directory/trigger', ['REQUEST_METHOD' => 'POST', 'REDIRECT_HTTP_AUTHORIZATION' => 'Bearer ' . $token], [], $this->root, $environment, true);
+            self::assertSame(0, $exit, $error);
+            self::assertSame($expected, json_decode($output, true)['status']);
+            self::assertStringNotContainsString('example-token', $output);
+        }
+        self::assertSame(1, $repository->exportChanges('directory')['webhook_revision']);
+    }
+
     public function testDeliveryStatusRouteAuthenticatesBeforeOpeningDatabase(): void
     {
         file_put_contents($this->root . '/.env', "APP_ENV='test'\n");
