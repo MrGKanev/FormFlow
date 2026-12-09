@@ -53,6 +53,10 @@ final class ExportConfigTest extends TestCase
         yield [['webhook_token_env' => 'SMTP_PASSWORD']];
         yield [['debounce_seconds' => -1]];
         yield [['null_values' => 'expose']];
+        yield [['cron' => '0 0 30 2 *']];
+        yield [['version_limit' => -1]];
+        yield [['version_limit' => 101]];
+        yield [['deliveries' => [['type' => 's3', 'endpoint' => 'https://storage.example.com', 'bucket' => 'public-data', 'access_key_env' => 'SMTP_PASSWORD']]]];
     }
 
     #[DataProvider('unsafeConfigs')]

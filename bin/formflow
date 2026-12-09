@@ -267,7 +267,7 @@ try {
         foreach ($formId === null ? $forms : [$formId => $forms[$formId]] as $id => $config) {
             try {
                 if ($command === 'exports:status') {
-                    echo json_encode(['form_id' => $id, 'enabled' => !empty($config['export']['enabled']), 'state' => $service->status($id), 'worker' => $heartbeat->read('exports')], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+                    echo json_encode(['form_id' => $id, 'enabled' => !empty($config['export']['enabled']), 'state' => $service->status($id), 'worker' => $heartbeat->read('exports'), 'versions' => (new \formflow\ExportVersions($root))->all($id)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . PHP_EOL;
                     continue;
                 }
                 $result = $service->run($id, $config['export'] ?? [], $command === 'exports:work' || in_array('--sync', $argv, true), $command === 'exports:work');

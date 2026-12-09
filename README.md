@@ -573,7 +573,116 @@ retract existing published files. GDPR erasure can require rewriting Git history
 removing old output paths, purging deployments/caches and applying backup retention
 separately. Do not publish information whose deletion requirements cannot be met.
 
-Phase 2 adds formats, mapping, multiple files in one repository, filtering,
-event/webhook triggers and monitoring to the Phase 1 exporter. Full snapshots
-remain the publishing model. Direct Cloudflare/S3/SFTP delivery, multiple Git
-repositories, versioning and cron-expression scheduling belong to Phase 3.
+### Additional repositories and direct delivery (Phase 3)
+
+**Additional delivery destinations** supports up to ten enabled targets alongside
+an optional primary Git repository. Expand the relevant section, enable it, fill
+in its settings, then save. Each save provides a blank row of each type for adding
+another target. Every target receives exactly the same selected export files.
+
+Each target keeps its own acknowledgement and last attempt/success/error. A failed
+target retries without republishing unchanged files to successful S3, SFTP or
+Cloudflare targets. Git always checks its remote branch and avoids empty commits.
+The overall last successful synchronization advances only when all targets finish.
+No external delivery happens during **Export Now**; use **Sync Now** or the worker.
+Disabling a target does not remove its existing objects/files/deployments.
+
+Credentials and SSH file paths for these targets reference server variables
+starting with `FORMFLOW_EXPORT_`, for example:
+
+```dotenv
+FORMFLOW_EXPORT_S3_ACCESS=example-access-key
+FORMFLOW_EXPORT_S3_SECRET=replace-with-private-secret
+FORMFLOW_EXPORT_SFTP_KEY=/run/formflow-git/id_ed25519
+FORMFLOW_EXPORT_SFTP_HOSTS=/run/formflow-git/known_hosts
+FORMFLOW_EXPORT_CLOUDFLARE_TOKEN=replace-with-private-token
+```
+
+Store real values privately in `.env` or in both container services' environment;
+enter only variable **names** in the UI. Do not copy these example secrets into
+production. Authentication values never enter exported files, version manifests,
+status output or error history. Additional Git targets use the existing
+`FORMFLOW_GIT_TOKEN_` prefix and the same SSH operator configuration as primary Git.
+
+- **Git:** select another URL, branch, directory and credential reference. Each
+  repository has an isolated checkout; each commit contains only generated paths.
+- **S3-compatible storage:** enter an HTTPS endpoint **origin**, bucket, region,
+  optional object prefix and access/secret-key variable names. An optional session
+  token variable supports temporary credentials. Uploads use path-style URLs,
+  streaming PUT and native [cURL AWS SigV4](https://curl.se/libcurl/c/CURLOPT_AWS_SIGV4.html)
+  signing with a SHA-256 payload hash. This supports AWS S3, R2 (`auto` region),
+  MinIO and other compatible HTTPS endpoints. Configure bucket read access/CDN
+  serving separately; FormFlow never changes bucket ACLs. Use bucket/prefix-scoped
+  credentials and an existing bucket. Redirects are disabled and TLS is verified.
+- **SFTP:** enter hostname, port, SSH username, absolute target directory and the
+  variable names holding the private key and known_hosts **paths**. OpenSSH's
+  `sftp` client must be installed (included in Docker), with a noninteractive key
+  or agent. Strict host verification is mandatory. The client creates missing
+  directories, uploads to a temporary remote name, sets the public file to 0644,
+  then renames it over the previous file. The server must support atomic overwrite
+  rename. Interrupted transfers can leave temporary `.formflow-...` remote files
+  for the operator to remove; the previous final file remains intact until rename.
+- **Cloudflare Pages:** enter account ID, dedicated project, branch, asset prefix
+  and API-token variable. Confirm the project contains **only FormFlow data**:
+  [Direct Upload deployments](https://developers.cloudflare.com/api/pages/deployments/methods/create/)
+  replace the whole deployment and do not merge an existing site's assets.
+  Create a dedicated Direct Upload Pages project with the chosen production branch
+  first and grant the token Pages Write access to its account. FormFlow obtains a
+  temporary upload JWT, checks missing asset hashes, uploads only missing export
+  assets, registers hashes, then deploys the complete manifest. Public CORS and
+  `nosniff` headers let another static site fetch this data. No database, HTML,
+  private files or application configuration is uploaded. Assets are limited to
+  **8 MiB each** to bound PHP base64 memory. API acceptance is recorded as sync
+  success; Cloudflare completes deployment asynchronously. Real provider account
+  permissions and quotas still apply.
+
+S3 and SFTP replace individual files; a multi-file delivery is not one atomic
+remote transaction. All local files come from one snapshot and are individually
+atomic. Existing remote copies remain readable if another target fails, while
+scheduled retries bring targets up to date. Sync status records request acceptance,
+not an independent read-back check of remote storage.
+
+### Cron schedules, versions and resource monitoring
+
+An optional **Custom cron schedule** uses five numeric fields in UTC:
+`minute hour day-of-month month weekday`. Lists, ranges, wildcards and steps are
+supported; Sunday is 0 or 7. Examples: `*/15 * * * *`, `0 */3 * * *`,
+`0 2 * * 1-5`. Day-of-month and weekday use OR when both are restricted. Names,
+year fields and timezone modifiers are rejected. Impossible dates are rejected;
+leap-day schedules work across century boundaries.
+
+Enable **Scheduled interval** for cron runs. The interval remains the minimum
+spacing between automatic jobs, and event triggers can run before the next cron
+occurrence once the interval/debounce permits them. Missed cron occurrences
+coalesce into the next worker attempt rather than replaying many deployments.
+Retries follow backoff even if the next cron occurrence is later. Manual-only
+forms do not run automatically.
+
+Set **Retained export versions** to 1–100 to keep immutable, content-addressed
+local copies. Zero disables creating/pruning new versions. The current content
+and up to the configured total number of recent distinct versions are retained;
+unchanged snapshots reuse the same version. Manifests are published only after
+all version files are copied, and contain timestamps and checksums, never secrets.
+They are private at:
+
+```text
+storage/export-versions/<SHA-256 of form ID>/<version ID>/manifest.json
+storage/export-versions/<SHA-256 of form ID>/<version ID>/files/<filename>
+```
+
+The admin page and `exports:status` list retained versions. Inspect or copy files
+from these paths as the application user; restoring a version is not an edit to
+the original submissions, and subsequent synchronization regenerates data from
+the current database. Version copies are excluded from Git, Docker build contexts
+and FormFlow's standard backup. Back them up privately if historical snapshots
+must survive a host failure. **Deleting a submission does not erase retained
+versions**; include them in your GDPR/retention process.
+
+Monitoring includes per-file count/size/checksum, per-target status, worker
+heartbeat, elapsed job time and PHP **process peak memory** (including earlier
+jobs in the same process). History keeps the last 100 operations with record
+counts, total output bytes, duration and peak memory. CLI status returns these
+same fields without submission payloads or credentials.
+
+Publishing continues to use full snapshots so updates, rejections and deletions
+are reflected correctly. Incremental/delta exports are not included.

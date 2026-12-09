@@ -30,6 +30,7 @@ final class FormExportServiceTest extends TestCase
     {
         putenv('FORMFLOW_GIT_SSH_COMMAND');
         putenv('FORMFLOW_TEST_REMOTE');
+        putenv('FORMFLOW_TEST_MIRROR');
         putenv('FORMFLOW_GIT_TOKEN_TEST');
         $entries = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
         foreach ($entries as $entry) {
@@ -159,6 +160,7 @@ final class FormExportServiceTest extends TestCase
         $path = $this->root . '/storage/runtime/exports/' . hash('sha256', $formId) . '/state.json';
         $state = json_decode(file_get_contents($path), true);
         $state['next_run'] = 0;
+        $state['rate_ready'] = 0;
         file_put_contents($path, json_encode($state, JSON_THROW_ON_ERROR));
     }
 
@@ -261,6 +263,33 @@ final class FormExportServiceTest extends TestCase
         self::assertNotSame('2000-01-01T00:00:00+00:00', json_decode(file_get_contents($path), true)['exported_at']);
     }
 
+    public function testCronDoesNotBlockSelectedEventsAndRetainsVersionsWithinLimit(): void
+    {
+        $first = $this->approve('first');
+        $config = $this->config(['triggers' => ['schedule', 'approval'], 'debounce_seconds' => 0, 'cron' => '0 0 * * *', 'version_limit' => 2]);
+        $initial = $this->service->run('directory', $config, scheduled: true);
+        self::assertSame('exported', $initial['result']);
+        self::assertGreaterThan(time(), $initial['next_schedule']);
+        $this->due();
+        self::assertSame('not_due', $this->service->run('directory', $config, scheduled: true)['result']);
+        $this->approve('second');
+        $second = $this->service->run('directory', $config, scheduled: true);
+        self::assertSame('exported', $second['result']);
+        $this->submissions->setApproval($first, 'rejected');
+        $this->due();
+        $third = $this->service->run('directory', $config, scheduled: true);
+        self::assertSame('exported', $third['result']);
+        $versions = (new \formflow\ExportVersions($this->root))->all('directory');
+        self::assertCount(2, $versions);
+        self::assertSame($third['version'], $versions[0]['id']);
+        self::assertSame($second['version'], $versions[1]['id']);
+        self::assertDirectoryDoesNotExist($this->root . '/storage/export-versions/' . hash('sha256', 'directory') . '/' . $initial['version']);
+        self::assertGreaterThan(0, $third['memory_peak_bytes']);
+        self::assertGreaterThanOrEqual(0, $third['duration_ms']);
+        $this->service->run('directory', $config);
+        self::assertCount(2, (new \formflow\ExportVersions($this->root))->all('directory'));
+    }
+
     private function git(array $arguments): string
     {
         $process = proc_open(['git', ...$arguments], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -286,6 +315,7 @@ final class FormExportServiceTest extends TestCase
         file_put_contents($script, <<<'SH'
 #!/bin/sh
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+case "$*" in *mirror.git*) FORMFLOW_TEST_REMOTE="$FORMFLOW_TEST_MIRROR" ;; esac
 case "$*" in
 *git-upload-pack*) exec git-upload-pack "$FORMFLOW_TEST_REMOTE" ;;
 *git-receive-pack*) exec git-receive-pack "$FORMFLOW_TEST_REMOTE" ;;
@@ -311,6 +341,26 @@ SH);
         self::assertFalse($pushed['sync_pending']);
         self::assertSame("data/catalog/entries.json\ndata/entries.csv", $this->git(['--git-dir=' . $remote, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'main']));
         self::assertSame('2', $this->git(['--git-dir=' . $remote, 'rev-list', '--count', 'main']));
+    }
+
+    public function testAdditionalGitRepositoriesReceiveTheSameSnapshot(): void
+    {
+        $remote = $this->remote();
+        $mirror = $this->root . '/mirror.git';
+        $this->git(['clone', '--bare', $remote, $mirror]);
+        putenv('FORMFLOW_TEST_MIRROR=' . $mirror);
+        $this->approve();
+        $config = $this->config(['deliveries' => [
+            ['type' => 'git', 'repository' => 'git@example.com:site.git', 'target_directory' => 'one'],
+            ['type' => 'git', 'repository' => 'git@example.com:mirror.git', 'target_directory' => 'two'],
+        ]]);
+        $state = $this->service->run('directory', $config, true);
+        self::assertSame('pushed', $state['result']);
+        self::assertCount(2, $state['destinations']);
+        $one = $this->git(['--git-dir=' . $remote, 'show', 'main:one/catalog/entries.json']);
+        $two = $this->git(['--git-dir=' . $mirror, 'show', 'main:two/catalog/entries.json']);
+        self::assertSame($one, $two);
+        self::assertSame('unchanged', $this->service->run('directory', $config, true)['result']);
     }
 
     public function testHttpsCredentialsAreProvidedByAskpassWithoutBeingStored(): void

@@ -131,6 +131,15 @@ final class ExportConfig
         if ($interval === false || $interval < 5 || $interval > 10080) {
             throw new InvalidArgumentException('Export interval must be between 5 and 10080 minutes.');
         }
+        $cron = $text('cron', '');
+        if ($cron !== '') {
+            ExportCron::next($cron, time());
+        }
+        $versionLimit = filter_var($input['version_limit'] ?? 0, FILTER_VALIDATE_INT);
+        if ($versionLimit === false || $versionLimit < 0 || $versionLimit > 100) {
+            throw new InvalidArgumentException('Retain between 0 and 100 export versions.');
+        }
+        $deliveries = ExportDestinationConfig::normalize($input['deliveries'] ?? []);
         $repository = $text('repository', '');
         // Credentials belong in the process environment or SSH agent, never in form config.
         if ($repository !== '' && !preg_match('~^(?:https://[a-zA-Z0-9.-]+(?::[0-9]+)?/[a-zA-Z0-9_./-]+|ssh://[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+(?::[0-9]+)?/[a-zA-Z0-9_./-]+|[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+:[a-zA-Z0-9_./-]+)$~D', $repository)) {
@@ -174,6 +183,9 @@ final class ExportConfig
             'debounce_seconds' => $debounce,
             'webhook_token_env' => $webhookToken,
             'interval_minutes' => $interval,
+            'cron' => $cron,
+            'version_limit' => $versionLimit,
+            'deliveries' => $deliveries,
             'repository' => $repository,
             'branch' => $branch,
             'target_directory' => $target,

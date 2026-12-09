@@ -11,7 +11,8 @@ final class FormExportService
 {
     public function __construct(
         private readonly string $root,
-        private readonly SubmissionApprovalRepositoryInterface $submissions
+        private readonly SubmissionApprovalRepositoryInterface $submissions,
+        private readonly ?ExportDelivery $delivery = null
     ) {
     }
 
@@ -139,7 +140,8 @@ final class FormExportService
             $changes = $this->submissions->exportChanges($formId);
             $configHash = hash('sha256', json_encode($config, JSON_THROW_ON_ERROR));
             if ($scheduled && ($state['config_hash'] ?? null) === $configHash) {
-                if ((int) ($state['next_run'] ?? 0) > time()) {
+                $ready = !empty($state['failures']) ? (int) ($state['next_run'] ?? 0) : (int) ($state['rate_ready'] ?? $state['next_run'] ?? 0);
+                if ($ready > time()) {
                     return ['result' => 'not_due'];
                 }
                 $dirty = false;
@@ -148,10 +150,11 @@ final class FormExportService
                         $dirty = true;
                     }
                 }
-                if (empty($state['failures']) && empty($state['sync_pending']) && !in_array('schedule', $config['triggers'], true) && !$dirty) {
+                $scheduleDue = in_array('schedule', $config['triggers'], true) && ($config['cron'] === '' || (int) ($state['next_schedule'] ?? 0) <= time());
+                if (empty($state['failures']) && empty($state['sync_pending']) && !$scheduleDue && !$dirty) {
                     return ['result' => 'not_due'];
                 }
-                if ($dirty && (int) ($changes['changed_at'] ?? 0) + $config['debounce_seconds'] > time() && empty($state['failures'])) {
+                if ($dirty && (int) ($changes['changed_at'] ?? 0) + $config['debounce_seconds'] > time() && empty($state['failures']) && !$scheduleDue) {
                     return ['result' => 'debouncing'];
                 }
             }
@@ -193,18 +196,52 @@ final class FormExportService
                 $state['file_size'] = $primary['file_size'];
                 $state['output'] = $primary['output'];
                 $state['files'] = $files;
-                $pushed = false;
-                if ($sync && $config['repository'] !== '') {
-                    $stage = 'Git synchronization';
-                    $pushed = (new GitExportSync($this->root))->sync($formId, $config, $paths, $count);
-                    $state['last_sync'] = Clock::nowIso();
+                if ($config['version_limit'] > 0) {
+                    $stage = 'export versioning';
+                    $state['version'] = (new ExportVersions($this->root))->save($formId, $paths, $config['version_limit']);
                 }
-                $state['sync_pending'] = !$sync && $config['repository'] !== '';
+                $targets = $config['deliveries'];
+                if ($config['repository'] !== '') {
+                    array_unshift($targets, ['type' => 'git'] + array_intersect_key($config, array_flip(['repository', 'branch', 'target_directory', 'username', 'token_env', 'commit_message'])));
+                }
+                $pushed = false;
+                if ($sync) {
+                    $delivery = $this->delivery ?? new ExportDelivery($this->root);
+                    $checksums = array_column($files, 'checksum', 'output');
+                    ksort($checksums);
+                    $fingerprint = hash('sha256', json_encode($checksums, JSON_THROW_ON_ERROR));
+                    $activeTargets = array_map(static fn (array $target): string => hash('sha256', json_encode($target, JSON_THROW_ON_ERROR)), $targets);
+                    $state['destinations'] = array_intersect_key($state['destinations'] ?? [], array_flip($activeTargets));
+                    foreach ($targets as $position => $target) {
+                        $targetId = hash('sha256', json_encode($target, JSON_THROW_ON_ERROR));
+                        $stage = $target['type'] . ' destination #' . ($position + 1);
+                        $state['destinations'][$targetId] = array_replace($state['destinations'][$targetId] ?? [], ['type' => $target['type'], 'position' => $position + 1]);
+                        // Each destination acknowledges separately so a later failure never redeploys successful targets.
+                        if ($target['type'] === 'git' || ($state['destinations'][$targetId]['checksum'] ?? null) !== $fingerprint) {
+                            $state['destinations'][$targetId]['last_attempt'] = Clock::nowIso();
+                            try {
+                                $pushed = $delivery->deliver($formId, $target, $paths, $count) || $pushed;
+                                $state['destinations'][$targetId] = array_replace($state['destinations'][$targetId], ['checksum' => $fingerprint, 'last_success' => Clock::nowIso(), 'error' => null]);
+                            } catch (Throwable $exception) {
+                                $state['destinations'][$targetId]['error'] = 'Delivery failed. Check access, authentication and connectivity.';
+                                throw $exception;
+                            }
+                        } else {
+                            $state['destinations'][$targetId]['error'] = null;
+                        }
+                    }
+                    if ($targets !== []) {
+                        $state['last_sync'] = Clock::nowIso();
+                    }
+                }
+                $state['sync_pending'] = !$sync && $targets !== [];
                 $state['revisions'] = $changes;
                 $state['failures'] = 0;
                 $state['error'] = null;
                 $state['result'] = $pushed ? 'pushed' : ($changed ? 'exported' : 'unchanged');
-                $state['next_run'] = time() + $config['interval_minutes'] * 60;
+                $state['rate_ready'] = time() + $config['interval_minutes'] * 60;
+                $state['next_schedule'] = $config['cron'] === '' ? $state['rate_ready'] : ExportCron::next($config['cron'], time());
+                $state['next_run'] = $config['cron'] !== '' && $config['triggers'] === ['schedule'] ? max($state['rate_ready'], $state['next_schedule']) : $state['rate_ready'];
             } catch (Throwable) {
                 $state['failures'] = min(20, (int) ($state['failures'] ?? 0) + 1);
                 $state['error'] = ucfirst($stage) . ' failed. Check storage permissions, payload validity, repository access and authentication.';
@@ -216,9 +253,10 @@ final class FormExportService
                     fclose($spool);
                 }
             }
+            $state['memory_peak_bytes'] = memory_get_peak_usage(true);
             $state['duration_ms'] = (int) round((microtime(true) - $started) * 1000);
             $history = is_array($state['history'] ?? null) ? $state['history'] : [];
-            $history[] = ['at' => Clock::nowIso(), 'result' => $state['result'], 'error' => $state['error'], 'duration_ms' => $state['duration_ms'], 'record_count' => $state['record_count'] ?? 0, 'file_size' => array_sum(array_column($state['files'] ?? [], 'file_size'))];
+            $history[] = ['at' => Clock::nowIso(), 'result' => $state['result'], 'error' => $state['error'], 'duration_ms' => $state['duration_ms'], 'memory_peak_bytes' => $state['memory_peak_bytes'], 'record_count' => $state['record_count'] ?? 0, 'file_size' => array_sum(array_column($state['files'] ?? [], 'file_size'))];
             $state['history'] = array_slice($history, -100);
             ExportFiles::write($statePath, json_encode($state, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return $state;

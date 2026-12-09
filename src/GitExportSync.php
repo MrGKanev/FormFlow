@@ -96,37 +96,6 @@ final class GitExportSync
         if ($directory !== null) {
             $command = [...$command, '-C', $directory];
         }
-        $process = proc_open([...$command, ...$arguments], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->root, $environment);
-        if (!is_resource($process)) {
-            throw new RuntimeException('Cannot start Git.');
-        }
-        stream_set_blocking($pipes[1], false);
-        stream_set_blocking($pipes[2], false);
-        $deadline = microtime(true) + 60;
-        try {
-            do {
-                // Discard remote output: it can contain credentials or private repository data.
-                fread($pipes[1], 8192);
-                fread($pipes[2], 8192);
-                $status = proc_get_status($process);
-                if (!$status['running']) {
-                    $code = $status['exitcode'];
-                    break;
-                }
-                if (microtime(true) >= $deadline) {
-                    proc_terminate($process, 9);
-                    throw new RuntimeException('Git operation timed out.');
-                }
-                usleep(10000);
-            } while (true);
-        } finally {
-            fclose($pipes[1]);
-            fclose($pipes[2]);
-            proc_close($process);
-        }
-        if ($code !== 0 && !($allowDifference && $code === 1)) {
-            throw new RuntimeException('Git operation failed. Check repository access, branch, SSH host keys and network connectivity.');
-        }
-        return $code;
+        return ExportProcess::run([...$command, ...$arguments], $this->root, $environment, $allowDifference ? [0, 1] : [0]);
     }
 }

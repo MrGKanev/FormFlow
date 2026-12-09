@@ -1294,7 +1294,7 @@ final class AdminControllerTest extends TestCase
             $this->login($controller);
             self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
             $_SERVER['REQUEST_METHOD'] = 'POST';
-            $_POST = ['action' => 'save', 'export' => ['enabled' => '1', 'fields' => 'name', 'mapping' => 'name | title', 'filters' => 'name | contains | script', 'destinations' => 'csv | entries.csv']];
+            $_POST = ['action' => 'save', 'export' => ['enabled' => '1', 'fields' => 'name', 'mapping' => 'name | title', 'filters' => 'name | contains | script', 'destinations' => 'csv | entries.csv', 'cron' => '0 */3 * * *', 'version_limit' => '2', 'deliveries' => [['enabled' => '1', 'type' => 's3', 'endpoint' => 'https://storage.example.com', 'bucket' => 'public-data', 'access_key_env' => 'FORMFLOW_EXPORT_S3_ACCESS', 'secret_key_env' => 'FORMFLOW_EXPORT_S3_SECRET']]]];
             self::assertSame(419, $controller->handle('admin/forms/contact/exports')['status']);
             self::assertSame([], $repository->all());
             $_POST['csrf_token'] = $this->csrfToken();
@@ -1316,10 +1316,15 @@ final class AdminControllerTest extends TestCase
             $state = (new \formflow\FormExportService($root, $submissions))->status('contact');
             self::assertSame(1, $state['record_count']);
             self::assertCount(2, $state['files']);
+            self::assertNotEmpty($state['version']);
+            self::assertCount(1, (new \formflow\ExportVersions($root))->all('contact'));
             $_POST = ['recipient' => 'changed@example.com', 'allowed_origins' => 'https://example.com', 'csrf_token' => $this->csrfToken()];
             self::assertSame(302, $controller->handle('admin/forms/contact/edit')['status']);
             self::assertSame(['name'], $repository->all()['contact']['export']['fields']);
             self::assertTrue($repository->all()['contact']['export']['enabled']);
+            self::assertSame('0 */3 * * *', $repository->all()['contact']['export']['cron']);
+            self::assertSame(2, $repository->all()['contact']['export']['version_limit']);
+            self::assertSame('s3', $repository->all()['contact']['export']['deliveries'][0]['type']);
         } finally {
             $entries = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
             foreach ($entries as $entry) {

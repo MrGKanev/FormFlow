@@ -68,6 +68,19 @@ final class AdminExportController
                     $input['destinations'] = $this->rules($input['destinations'] ?? '', 'destinations');
                     $input['triggers'] = $input['triggers'] ?? (isset($input['options_controlled']) ? [] : $config['triggers']);
                     $input['metadata'] = isset($input['options_controlled']) ? !empty($input['metadata']) : $config['metadata'];
+                    $deliveries = $input['deliveries'] ?? [];
+                    if (!is_array($deliveries) || count($deliveries) > 14) {
+                        throw new InvalidArgumentException('Invalid delivery destinations.');
+                    }
+                    $input['deliveries'] = [];
+                    foreach ($deliveries as $destination) {
+                        if (!is_array($destination)) {
+                            throw new InvalidArgumentException('Invalid delivery destination.');
+                        }
+                        if (!empty($destination['enabled'])) {
+                            $input['deliveries'][] = $destination;
+                        }
+                    }
                     $config = ExportConfig::normalize($input);
                     $form = $this->forms[$formId];
                     $form['export'] = $config;
@@ -102,6 +115,7 @@ final class AdminExportController
             'formId' => $formId, 'config' => $config, 'state' => $service->status($formId),
             'error' => $error, 'message' => $message, 'preview' => $preview,
             'csrfToken' => (string) $_SESSION['csrf_token'],
+            'versions' => (new \formflow\ExportVersions($this->root))->all($formId),
         ], 'Export & Synchronization')];
     }
     /** @return array<mixed> */
