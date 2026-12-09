@@ -146,4 +146,19 @@ SH);
         self::assertSame(0, $audit->count());
         self::assertFileDoesNotExist($this->root . '/git.log');
     }
+    public function testExportPageStillRendersWhenAnArchivedManifestIsCorrupt(): void
+    {
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $directory = $this->root . '/storage/export-versions/' . hash('sha256', 'contact') . '/' . str_repeat('b', 64);
+        mkdir($directory, 0700, true);
+        file_put_contents($directory . '/manifest.json', '{broken');
+        $audit = new SqliteAuditLogRepository(':memory:');
+        $response = $this->controller([], new ExportDelivery($this->root), $audit)->handle('contact');
+        self::assertSame(200, $response['status']);
+        self::assertStringContainsString('Retained local versions', $response['body']);
+        self::assertStringNotContainsString('{broken', $response['body']);
+        self::assertSame(0, $audit->count());
+        self::assertSame('{broken', file_get_contents($directory . '/manifest.json'));
+    }
+
 }

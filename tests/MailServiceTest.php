@@ -64,4 +64,23 @@ final class MailServiceTest extends TestCase
         $property = new \ReflectionProperty($service, 'mailer');
         $property->setValue($service, $mailer);
     }
+
+    public function testAutoReplyEscapesHtmlWhilePreservingPlainText(): void
+    {
+        $service = new MailService('null://null', 'forms@example.com', 'FormFlow');
+        $mailer = $this->createMock(MailerInterface::class);
+        $this->replaceMailer($service, $mailer);
+        $body = '<script>alert("x")</script>' . "\n" . 'A & B';
+        $mailer->expects($this->once())->method('send')->with($this->callback(static function (Email $email) use ($body): bool {
+            self::assertSame('ada@example.com', $email->getTo()[0]->getAddress());
+            self::assertSame('Received', $email->getSubject());
+            self::assertSame($body, $email->getTextBody());
+            self::assertStringContainsString('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;', $email->getHtmlBody());
+            self::assertStringContainsString('A &amp; B', $email->getHtmlBody());
+            self::assertStringNotContainsString('<script>', $email->getHtmlBody());
+            self::assertSame([], $email->getReplyTo());
+            return true;
+        }));
+        $service->sendAutoReply('ada@example.com', 'Received', $body);
+    }
 }

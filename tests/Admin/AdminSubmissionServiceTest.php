@@ -149,4 +149,56 @@ final class AdminSubmissionServiceTest extends TestCase
             '999999999999999999999999999999999999',
         ]));
     }
+
+    public static function invalidRecipients(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'malformed' => ['not-an-email'];
+        yield 'header injection' => ["owner@example.com\r\nBcc: other@example.com"];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidRecipients')]
+    public function testInvalidCapturedRecipientFailsPermanentlyWithoutSending(string $recipient): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $id = $repository->create('contact', ['name' => 'Ada'], null, 'failed', null, null, $recipient);
+        $sender = new FakeMailSender();
+        $error = $this->service($repository, $sender)->resend($repository->find($id));
+        self::assertSame('Submission recipient is invalid.', $error);
+        self::assertSame([], $sender->sentMessages);
+        $row = $repository->find($id);
+        self::assertSame('failed', $row['status']);
+        self::assertSame(0, $row['mail_retryable']);
+        self::assertNull($row['mail_next_attempt_at']);
+        self::assertNull($row['locked_at']);
+        self::assertSame([], $repository->findDueMail());
+    }
+
+    public function testInvalidFallbackRecipientReleasesClaimWithoutCallingSender(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $id = $repository->create('contact', ['name' => 'Ada'], null, 'pending_mail');
+        $sender = new FakeMailSender();
+        $service = new AdminSubmissionService($repository, $sender, ['contact' => ['recipient' => ['invalid']]]);
+        self::assertSame('Submission recipient is invalid.', $service->resend($repository->find($id)));
+        self::assertSame([], $sender->sentMessages);
+        $row = $repository->find($id);
+        self::assertSame('failed', $row['status']);
+        self::assertSame(0, $row['mail_retryable']);
+        self::assertNull($row['locked_at']);
+        self::assertNull($row['mail_next_attempt_at']);
+    }
+
+    public function testCapturedRecipientWorksDespiteInvalidCurrentFormRecipient(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $id = $repository->create('contact', ['name' => 'Ada'], null, 'failed', null, null, 'sales@example.com');
+        $sender = new FakeMailSender();
+        $service = new AdminSubmissionService($repository, $sender, ['contact' => ['recipient' => 'invalid']]);
+        self::assertNull($service->resend($repository->find($id)));
+        self::assertCount(1, $sender->sentMessages);
+        self::assertSame('sales@example.com', $sender->sentMessages[0]['recipient']);
+        self::assertSame('sent', $repository->find($id)['status']);
+        self::assertNull($repository->find($id)['locked_at']);
+    }
 }

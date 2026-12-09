@@ -84,8 +84,14 @@ final class AdminSubmissionService
         $config = $this->forms[(string) $claimed['form_id']] ?? null;
         $payload = json_decode((string) $claimed['payload'], true);
 
-        if (!is_array($config) || !is_array($payload)) {
-            $error = !is_array($config) ? 'Form configuration was not found.' : 'Submission payload is invalid.';
+        $recipient = $claimed['delivery_recipient'] ?? ($config['recipient'] ?? null);
+        if (!is_array($config) || !is_array($payload) || !is_string($recipient)
+            || filter_var($recipient, FILTER_VALIDATE_EMAIL) === false) {
+            $error = match (true) {
+                !is_array($config) => 'Form configuration was not found.',
+                !is_array($payload) => 'Submission payload is invalid.',
+                default => 'Submission recipient is invalid.',
+            };
             if ($this->submissions instanceof MailRetryRepositoryInterface) {
                 $this->submissions->markMailFailed($id, $error, null);
             } else {
@@ -97,7 +103,7 @@ final class AdminSubmissionService
 
         try {
             $this->mailSender->send(
-                (string) ($claimed['delivery_recipient'] ?? $config['recipient'] ?? ''),
+                $recipient,
                 (string) ($config['subject'] ?? 'New form submission'),
                 SubmissionPayloadFormatter::displayFields($payload)
             );

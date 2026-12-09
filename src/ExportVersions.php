@@ -31,7 +31,7 @@ final class ExportVersions
         $id = hash('sha256', json_encode($checksums, JSON_THROW_ON_ERROR));
         $directory = $this->directory($formId);
         $manifestPath = ExportFiles::path($directory . '/' . $id, 'manifest.json');
-        if (!is_file($manifestPath)) {
+        if ($this->manifest($manifestPath, $id) === null) {
             foreach ($files as $filename => $path) {
                 ExportFiles::copy($path, ExportFiles::path($directory . '/' . $id . '/files', $filename));
             }
@@ -61,21 +61,26 @@ final class ExportVersions
             if (!$entry->isDir() || $entry->isLink() || !preg_match('/^[a-f0-9]{64}$/D', $entry->getFilename())) {
                 continue;
             }
-            $path = $entry->getPathname() . '/manifest.json';
-            if (is_link($path) || !is_file($path)) {
-                continue;
-            }
-            $content = @file_get_contents($path);
-            if ($content === false) {
-                continue;
-            }
-            $manifest = json_decode($content, true, flags: JSON_THROW_ON_ERROR);
-            if (is_array($manifest) && ($manifest['id'] ?? null) === $entry->getFilename()) {
+            $manifest = $this->manifest($entry->getPathname() . '/manifest.json', $entry->getFilename());
+            if ($manifest !== null) {
                 $versions[] = $manifest;
             }
         }
         usort($versions, static fn (array $a, array $b): int => [$b['created_at'], $b['id']] <=> [$a['created_at'], $a['id']]);
         return $versions;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function manifest(string $path, string $id): ?array
+    {
+        if (is_link($path) || !is_file($path)) {
+            return null;
+        }
+        $content = @file_get_contents($path);
+        $manifest = $content === false ? null : json_decode($content, true);
+        return is_array($manifest) && ($manifest['id'] ?? null) === $id
+            && is_string($manifest['created_at'] ?? null) && is_array($manifest['files'] ?? null)
+            ? $manifest : null;
     }
 
     private function directory(string $formId): string

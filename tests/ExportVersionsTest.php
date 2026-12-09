@@ -96,4 +96,50 @@ final class ExportVersionsTest extends TestCase
         self::assertDirectoryExists($this->root . '/outside');
         self::assertSame('keep', file_get_contents($this->root . '/outside/private'));
     }
+
+    public function testMalformedJsonManifestDoesNotHideHealthyVersions(): void
+    {
+        file_put_contents($this->root . '/source.json', '{"name":"Healthy"}');
+        $versions = new ExportVersions($this->root);
+        $healthy = $versions->save('contact', ['entries.json' => $this->root . '/source.json'], 2);
+        $broken = $this->directory(str_repeat('b', 64));
+        mkdir($broken);
+        file_put_contents($broken . '/manifest.json', '{broken');
+        self::assertSame([$healthy], array_column($versions->all('contact'), 'id'));
+        self::assertSame('{broken', file_get_contents($broken . '/manifest.json'));
+    }
+
+    public static function invalidManifests(): iterable
+    {
+        yield 'missing date' => [['files' => []]];
+        yield 'structured date' => [['created_at' => [], 'files' => []]];
+        yield 'invalid file list' => [['created_at' => '2026-01-01T00:00:00+00:00', 'files' => 'invalid']];
+        yield 'missing file list' => [['created_at' => '2026-01-01T00:00:00+00:00']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidManifests')]
+    public function testInvalidManifestMetadataIsNotListedAsACompleteVersion(array $manifest): void
+    {
+        $id = str_repeat('a', 64);
+        mkdir($this->directory($id), 0700, true);
+        file_put_contents($this->directory($id) . '/manifest.json', json_encode(['id' => $id] + $manifest, JSON_THROW_ON_ERROR));
+        self::assertSame([], (new ExportVersions($this->root))->all('contact'));
+    }
+
+    public function testSavingExistingVersionRepairsItsCorruptedManifest(): void
+    {
+        file_put_contents($this->root . '/source.json', '{"name":"Original"}');
+        $versions = new ExportVersions($this->root);
+        $files = ['entries.json' => $this->root . '/source.json'];
+        $id = $versions->save('contact', $files, 2);
+        file_put_contents($this->directory($id) . '/manifest.json', '{broken');
+        file_put_contents($this->directory($id) . '/files/entries.json', 'incomplete');
+        self::assertSame($id, $versions->save('contact', $files, 2));
+        self::assertSame([$id], array_column($versions->all('contact'), 'id'));
+        $manifest = json_decode(file_get_contents($this->directory($id) . '/manifest.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame($id, $manifest['id']);
+        self::assertIsString($manifest['created_at']);
+        self::assertSame(['entries.json' => hash_file('sha256', $files['entries.json'])], $manifest['files']);
+        self::assertSame(file_get_contents($files['entries.json']), file_get_contents($this->directory($id) . '/files/entries.json'));
+    }
 }

@@ -14,9 +14,9 @@ final class AutoReply
     public static function message(string $formId, array $config, array $fields): ?array
     {
         $settings = is_array($config['auto_reply'] ?? null) ? $config['auto_reply'] : [];
-        $recipient = trim((string) ($fields['email'] ?? ''));
+        $recipient = $fields['email'] ?? null;
 
-        if (empty($settings['enabled']) || !filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+        if (empty($settings['enabled']) || !is_string($recipient) || filter_var(trim($recipient), FILTER_VALIDATE_EMAIL) === false) {
             return null;
         }
 
@@ -35,7 +35,7 @@ final class AutoReply
         };
 
         return [
-            'recipient' => $recipient,
+            'recipient' => trim($recipient),
             'subject' => $render((string) ($settings['subject'] ?? 'We received your message')),
             'body' => $render((string) ($settings['body'] ?? 'Thank you. We received your message and will reply soon.')),
         ];
