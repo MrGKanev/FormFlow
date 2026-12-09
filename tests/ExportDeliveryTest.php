@@ -188,6 +188,80 @@ final class ExportDeliveryTest extends TestCase
         self::assertSame(['first.example.com' => 1, 'second.example.com' => 2], $calls);
     }
 
+    public function testS3HeadFailuresNeverExposeCredentials(): void
+    {
+        foreach ([403, 500] as $status) {
+            $calls = 0;
+            $delivery = new ExportDelivery($this->root, function (string $url, string $body, array $headers, array $options) use ($status, &$calls): array {
+                $calls++;
+                self::assertSame('HEAD', $options[CURLOPT_CUSTOMREQUEST]);
+                self::assertSame('example-access:example-secret', $options[CURLOPT_USERPWD]);
+                return ['statusCode' => $status, 'body' => 'example-access example-secret', 'error' => 'example-secret'];
+            });
+            try {
+                $delivery->test($this->s3());
+                self::fail('Failed HEAD must throw.');
+            } catch (RuntimeException $exception) {
+                self::assertSame('Remote delivery failed.', $exception->getMessage());
+                self::assertStringNotContainsString('example-access', $exception->getMessage());
+                self::assertStringNotContainsString('example-secret', $exception->getMessage());
+            }
+            self::assertSame(1, $calls);
+        }
+    }
+
+    public function testCloudflareUploadsOnlyMissingHashesFromMultipleFiles(): void
+    {
+        file_put_contents($this->root . '/second.json', '{"name":"Second"}');
+        $files = $this->files + ['second.json' => $this->root . '/second.json'];
+        $hashes = [];
+        foreach ($files as $name => $path) {
+            $hashes[] = substr(hash('sha256', hash_file('sha256', $path) . '.json'), 0, 32);
+        }
+        $uploads = [];
+        $seen = [];
+        $delivery = new ExportDelivery($this->root, function (string $url, string $body, array $headers, array $options) use ($hashes, &$uploads, &$seen): array {
+            $seen[] = basename($url);
+            $result = [];
+            if (str_ends_with($url, '/upload-token')) {
+                $result = ['jwt' => 'upload-token'];
+            } elseif (str_ends_with($url, '/check-missing')) {
+                self::assertSame($hashes, json_decode($body, true)['hashes']);
+                $result = [$hashes[1]];
+            } elseif (str_ends_with($url, '/upload')) {
+                $uploads = [...$uploads, ...json_decode(stream_get_contents($options[CURLOPT_INFILE]), true)];
+            } elseif (str_ends_with($url, '/deployments')) {
+                self::assertSame(['/entries.json' => $hashes[0], '/second.json' => $hashes[1]], json_decode($options[CURLOPT_POSTFIELDS]['manifest'], true));
+            }
+            return ['statusCode' => 200, 'body' => json_encode(['success' => true, 'result' => $result]), 'error' => ''];
+        });
+        self::assertTrue($delivery->deliver('directory', ['type' => 'cloudflare', 'account_id' => str_repeat('a', 32), 'project' => 'public-directory', 'dedicated_project' => true, 'token_env' => 'FORMFLOW_EXPORT_TEST_TOKEN'], $files, 2));
+        self::assertSame(['upload-token', 'check-missing', 'upload', 'upsert-hashes', 'deployments'], $seen);
+        self::assertSame([$hashes[1]], array_column($uploads, 'key'));
+        self::assertSame(file_get_contents($files['second.json']), base64_decode($uploads[0]['value'], true));
+    }
+
+    public function testSftpFailureRemovesTemporaryBatchAndUsesGenericError(): void
+    {
+        $batchFile = null;
+        $delivery = new ExportDelivery($this->root, process: function (array $command) use (&$batchFile): int {
+            $batchFile = $command[array_search('-b', $command, true) + 1];
+            self::assertFileExists($batchFile);
+            self::assertSame($this->root . '/storage/runtime', dirname($batchFile));
+            self::assertStringContainsString('put ', file_get_contents($batchFile));
+            return 1;
+        });
+        try {
+            $delivery->deliver('directory', ['type' => 'sftp', 'host' => 'example.com', 'username' => 'publisher', 'directory' => '/srv/data', 'private_key_env' => 'FORMFLOW_EXPORT_TEST_KEY', 'known_hosts_env' => 'FORMFLOW_EXPORT_TEST_HOSTS'], $this->files, 1);
+            self::fail('SFTP failure must throw.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('SFTP delivery failed.', $exception->getMessage());
+        }
+        self::assertNotNull($batchFile);
+        self::assertFileDoesNotExist($batchFile);
+        self::assertSame([], glob($this->root . '/storage/runtime/sftp-*'));
+    }
+
     public static function unsafeTargets(): iterable
     {
         yield [[['type' => 'git', 'repository' => 'file:///secret']]];

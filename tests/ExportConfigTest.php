@@ -66,6 +66,25 @@ final class ExportConfigTest extends TestCase
         ExportConfig::normalize($config);
     }
 
+    public function testIncrementalSnapshotCannotOverlapConfiguredOutput(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Incremental recovery snapshot paths must not overlap configured files.');
+        ExportConfig::normalize(['mode' => 'incremental', 'filename' => 'a.json', 'destinations' => [['format' => 'json', 'filename' => 'a.snapshot.json']]]);
+    }
+
+    public function testIncrementalRejectsExtensionlessHiddenAndTraversalFilenames(): void
+    {
+        foreach (['entries', '.entries.json', 'data/.entries.json', '../entries.json', 'data/../entries.json'] as $filename) {
+            try {
+                ExportConfig::normalize(['mode' => 'incremental', 'filename' => $filename]);
+                self::fail('Unsafe filename accepted: ' . $filename);
+            } catch (InvalidArgumentException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+    }
+
     public function testNormalizationPreservesOptionalExportAndDefaultsToDisabled(): void
     {
         $legacy = FormConfigValidator::normalize('contact', ['recipient' => 'admin@example.com']);

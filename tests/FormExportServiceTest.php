@@ -269,6 +269,176 @@ final class FormExportServiceTest extends TestCase
         self::assertSame('Two', $snapshot[1]['name']);
     }
 
+    public function testIncrementalPreviewDoesNotCreateOrModifyCheckpointState(): void
+    {
+        $this->approve();
+        $config = $this->config(['mode' => 'incremental']);
+        $runtime = $this->root . '/storage/runtime/exports/' . hash('sha256', 'directory');
+        $rows = json_decode($this->service->preview('directory', $config), true)['entries'];
+        self::assertSame(['reset', 'upsert'], array_column($rows, '_operation'));
+        self::assertNotEmpty($rows[0]['_cursor']);
+        self::assertSame($rows[0]['_cursor'], $rows[1]['_cursor']);
+        self::assertDirectoryDoesNotExist($runtime);
+        $this->service->run('directory', $config);
+        $before = [file_get_contents($runtime . '/state.json'), hash_file('sha256', $runtime . '/incremental.sqlite')];
+        $this->approve('Another');
+        $this->service->preview('directory', $config);
+        self::assertSame($before, [file_get_contents($runtime . '/state.json'), hash_file('sha256', $runtime . '/incremental.sqlite')]);
+    }
+
+    public function testIncrementalCsvAndXmlShareDeltaAndSnapshotBatch(): void
+    {
+        $this->approve('Old');
+        $config = $this->config(['fields' => ['name'], 'mode' => 'incremental', 'destinations' => [
+            ['format' => 'csv', 'filename' => 'entries.csv'], ['format' => 'xml', 'filename' => 'entries.xml'],
+        ]]);
+        $first = $this->service->run('directory', $config);
+        $id = $this->approve('New');
+        $state = $this->service->run('directory', $config);
+        self::assertSame('exported', $state['result']);
+        self::assertCount(6, $state['files']);
+        $base = $this->root . '/storage/exports/' . hash('sha256', 'directory');
+        foreach ($state['files'] as $name => $file) {
+            $snapshot = str_contains($name, '.snapshot.');
+            self::assertSame($snapshot ? 3 : 1, $file['record_count']);
+            $content = file_get_contents($this->root . '/' . $file['output']);
+            self::assertStringContainsString($state['cursor'], $content);
+            self::assertSame(!$snapshot, str_contains($content, $first['cursor']));
+            self::assertStringContainsString('New', $content);
+            self::assertSame($snapshot, str_contains($content, 'Old'));
+        }
+        $csv = fopen($base . '/entries.csv', 'rb');
+        try {
+            $columns = fgetcsv($csv, escape: '');
+            $row = array_combine($columns, fgetcsv($csv, escape: ''));
+            self::assertSame(['_operation' => 'upsert', '_id' => (string) $id, '_cursor' => $state['cursor'], '_base_cursor' => $first['cursor'], 'name' => 'New'], $row);
+            self::assertFalse(fgetcsv($csv, escape: ''));
+        } finally {
+            fclose($csv);
+        }
+        $xml = new \DOMDocument();
+        self::assertTrue($xml->load($base . '/entries.xml'));
+        self::assertSame(1, $xml->getElementsByTagName('entry')->length);
+        self::assertSame('upsert', $xml->getElementsByTagName('field')->item(0)->textContent);
+        self::assertSame((string) $id, $xml->getElementsByTagName('field')->item(1)->textContent);
+        self::assertTrue($xml->load($base . '/entries.snapshot.xml'));
+        self::assertSame(3, $xml->getElementsByTagName('entry')->length);
+    }
+
+    public function testIncrementalWithoutTargetsAcknowledgesImmediately(): void
+    {
+        $this->approve('Old');
+        $config = $this->config(['fields' => ['name'], 'mode' => 'incremental']);
+        $first = $this->service->run('directory', $config);
+        self::assertFalse($first['sync_pending']);
+        $id = $this->approve('New');
+        $second = $this->service->run('directory', $config);
+        $rows = json_decode(file_get_contents($this->root . '/' . $second['output']), true)['entries'];
+        self::assertSame([['_operation' => 'upsert', '_id' => $id, '_cursor' => $second['cursor'], '_base_cursor' => $first['cursor'], 'name' => 'New']], $rows);
+        $pdo = new PDO('sqlite:' . $this->root . '/storage/runtime/exports/' . hash('sha256', 'directory') . '/incremental.sqlite');
+        self::assertFalse(json_decode($pdo->query('SELECT data FROM checkpoint')->fetchColumn(), true)['pending']);
+    }
+
+    public function testMidWriteFailurePreservesFilesAndDoesNotAcknowledgeCursor(): void
+    {
+        $this->approve('Old');
+        $config = $this->config(['fields' => ['name'], 'mode' => 'incremental', 'destinations' => [['format' => 'csv', 'filename' => 'secondary/entries.csv']]]);
+        $first = $this->service->run('directory', $config);
+        $before = [];
+        foreach ($first['files'] as $file) {
+            $before[$file['output']] = file_get_contents($this->root . '/' . $file['output']);
+        }
+        $this->approve('New');
+        $directory = $this->root . '/storage/exports/' . hash('sha256', 'directory') . '/secondary';
+        chmod($directory, 0500);
+        if (is_writable($directory)) {
+            chmod($directory, 0700);
+            self::markTestSkipped('Requires a user that cannot write to read-only directories.');
+        }
+        set_error_handler(static function (int $severity, string $message): never {
+            throw new \RuntimeException($message);
+        });
+        try {
+            $failed = $this->service->run('directory', $config);
+        } finally {
+            restore_error_handler();
+            chmod($directory, 0700);
+        }
+        self::assertSame('failed', $failed['result']);
+        self::assertSame([], glob(dirname($directory) . '/catalog/.export-*'));
+        self::assertSame([], glob($directory . '/.export-*'));
+        foreach ($before as $output => $content) {
+            self::assertSame($content, file_get_contents($this->root . '/' . $output), $output);
+        }
+        $pdo = new PDO('sqlite:' . $this->root . '/storage/runtime/exports/' . hash('sha256', 'directory') . '/incremental.sqlite');
+        $checkpoint = json_decode($pdo->query('SELECT data FROM checkpoint')->fetchColumn(), true);
+        self::assertTrue($checkpoint['pending']);
+        self::assertSame($first['cursor'], $checkpoint['base_cursor']);
+        self::assertSame(1, (int) $pdo->query('SELECT COUNT(*) FROM baseline')->fetchColumn());
+        self::assertSame('exported', $this->service->run('directory', $config)['result']);
+    }
+
+    public function testScheduledExportRunsAfterDebounceWindow(): void
+    {
+        $this->approve();
+        $config = $this->config(['triggers' => ['approval'], 'debounce_seconds' => 60]);
+        self::assertSame('exported', $this->service->run('directory', $config, scheduled: true)['result']);
+        $this->approve('New');
+        $this->due();
+        self::assertSame('debouncing', $this->service->run('directory', $config, scheduled: true)['result']);
+        $pdo = new PDO('sqlite:' . $this->root . '/submissions.sqlite');
+        $pdo->exec("UPDATE form_export_changes SET changed_at = unixepoch() - 61 WHERE form_id = 'directory'");
+        $this->due();
+        $state = $this->service->run('directory', $config, scheduled: true);
+        self::assertSame('exported', $state['result']);
+        self::assertSame(2, $state['record_count']);
+    }
+
+    public function testRetryBackoffDoublesAndSuccessClearsFailures(): void
+    {
+        $fail = true;
+        [$service, $config] = $this->s3Service($fail);
+        $this->approve();
+        foreach ([120, 240, 480] as $index => $delay) {
+            if ($index > 0) {
+                $this->due();
+            }
+            $before = time();
+            $state = $service->run('directory', $config(), true, true);
+            self::assertSame('failed', $state['result']);
+            self::assertSame($index + 1, $state['failures']);
+            self::assertGreaterThanOrEqual($before + $delay, $state['next_run']);
+            self::assertLessThanOrEqual(time() + $delay, $state['next_run']);
+            self::assertSame('not_due', $service->run('directory', $config(), true, true)['result']);
+        }
+        $fail = false;
+        $this->due();
+        $state = $service->run('directory', $config(), true, true);
+        self::assertSame('pushed', $state['result']);
+        self::assertSame(0, $state['failures']);
+        self::assertNull($state['error']);
+    }
+
+    public function testHistoryRetainsLastHundredEntriesWithMetrics(): void
+    {
+        $this->approve();
+        $config = $this->config();
+        $state = $this->service->run('directory', $config);
+        $state['history'] = array_map(static fn (int $i): array => ['sentinel' => $i], range(1, 100));
+        $path = $this->root . '/storage/runtime/exports/' . hash('sha256', 'directory') . '/state.json';
+        file_put_contents($path, json_encode($state, JSON_THROW_ON_ERROR));
+        $state = $this->service->run('directory', $config);
+        self::assertCount(100, $state['history']);
+        self::assertSame(['sentinel' => 2], $state['history'][0]);
+        $last = $state['history'][99];
+        self::assertSame('unchanged', $last['result']);
+        self::assertSame(1, $last['record_count']);
+        self::assertSame(array_sum(array_column($state['files'], 'file_size')), $last['file_size']);
+        self::assertGreaterThan(0, $last['file_size']);
+        self::assertSame($state['duration_ms'], $last['duration_ms']);
+        self::assertGreaterThanOrEqual(0, $last['duration_ms']);
+    }
+
     /** @return array{0: FormExportService, 1: \Closure} */
     private function s3Service(bool &$fail): array
     {

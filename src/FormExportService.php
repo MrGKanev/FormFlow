@@ -170,6 +170,7 @@ final class FormExportService
             $state['last_attempt'] = Clock::nowIso();
             $stage = 'local export';
             $spool = null;
+            $files = [];
             try {
                 $outputs = [['filename' => $config['filename'], 'format' => $config['format']], ...$config['destinations']];
                 if ($config['mode'] === 'incremental') {
@@ -202,7 +203,6 @@ final class FormExportService
                         }
                     }
                 }
-                $files = [];
                 $changed = false;
                 foreach ($outputs as $output) {
                     $fileConfig = array_replace($config, $output);
@@ -211,6 +211,14 @@ final class FormExportService
                     $file['output'] = 'storage/exports/' . hash('sha256', $formId) . '/' . $output['filename'];
                     $files[$output['filename']] = $file;
                     $changed = $changed || $file['changed'];
+                }
+                // Finish writing every format before replacing any published file.
+                // shortcut: renames are per file; use a directory swap if crash-atomic batches are required.
+                foreach ($files as $filename => $file) {
+                    if ($file['temporary'] !== null && !rename($file['temporary'], $paths[$filename])) {
+                        throw new RuntimeException('Cannot publish export file.');
+                    }
+                    unset($files[$filename]['temporary']);
                 }
                 $primary = $files[$config['filename']];
                 $count = $primary['record_count'];
@@ -279,6 +287,11 @@ final class FormExportService
                 $state['next_run'] = time() + min(86400, 60 * (2 ** $state['failures']));
                 // Never log exception text: process errors may contain secrets or private paths.
             } finally {
+                foreach ($files as $file) {
+                    if (isset($file['temporary']) && is_file($file['temporary'])) {
+                        unlink($file['temporary']);
+                    }
+                }
                 if (is_resource($spool)) {
                     fclose($spool);
                 }
@@ -311,6 +324,7 @@ final class FormExportService
             unlink($temporary);
             throw new RuntimeException('Cannot open export file.');
         }
+        $staged = false;
         try {
             $summary = ExportWriter::write($handle, $entries, $config, Clock::nowIso());
             if (!fflush($handle)) {
@@ -327,15 +341,13 @@ final class FormExportService
                 $changed = false;
                 $checksum = $existing;
             }
-            if ($changed && !rename($temporary, $output)) {
-                throw new RuntimeException('Cannot publish export file.');
-            }
-            return ['changed' => $changed, 'checksum' => $checksum, 'content_checksum' => $summary['content_checksum'], 'record_count' => $summary['count'], 'file_size' => filesize($output), 'format' => $config['format']];
+            $staged = $changed;
+            return ['temporary' => $changed ? $temporary : null, 'changed' => $changed, 'checksum' => $checksum, 'content_checksum' => $summary['content_checksum'], 'record_count' => $summary['count'], 'file_size' => filesize($changed ? $temporary : $output), 'format' => $config['format']];
         } finally {
             if (is_resource($handle)) {
                 fclose($handle);
             }
-            if (is_file($temporary)) {
+            if (!$staged && is_file($temporary)) {
                 unlink($temporary);
             }
         }

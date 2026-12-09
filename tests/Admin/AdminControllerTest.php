@@ -1334,6 +1334,64 @@ final class AdminControllerTest extends TestCase
         }
     }
 
+    public function testExportConnectionActionsRequireAuthenticationAndCsrfWithoutLeakingEnvironment(): void
+    {
+        $directory = sys_get_temp_dir() . '/formflow-admin-connection-' . bin2hex(random_bytes(6));
+        mkdir($directory);
+        $root = (string) realpath($directory);
+        $audit = new SqliteAuditLogRepository(':memory:');
+        $secret = 'connection-secret-must-never-be-rendered';
+        $targets = [
+            ['type' => 'git', 'repository' => 'https://git.example.com/team/site.git', 'token_env' => 'FORMFLOW_GIT_TOKEN_CONNECTION_TEST'],
+            ['type' => 's3', 'endpoint' => 'https://storage.example.com', 'bucket' => 'public-data', 'access_key_env' => 'FORMFLOW_EXPORT_CONNECTION_TEST', 'secret_key_env' => 'FORMFLOW_EXPORT_CONNECTION_TEST'],
+            ['type' => 'sftp', 'host' => 'example.com', 'username' => 'publisher', 'directory' => '/srv/data', 'private_key_env' => 'FORMFLOW_EXPORT_CONNECTION_TEST', 'known_hosts_env' => 'FORMFLOW_EXPORT_CONNECTION_TEST'],
+            ['type' => 'cloudflare', 'account_id' => str_repeat('a', 32), 'project' => 'public-directory', 'dedicated_project' => true, 'token_env' => 'FORMFLOW_EXPORT_CONNECTION_TEST'],
+        ];
+        // Malformed credentials keep HTTP and SFTP connection failures local.
+        putenv('FORMFLOW_EXPORT_CONNECTION_TEST=' . $secret . "\n");
+        putenv('FORMFLOW_GIT_TOKEN_CONNECTION_TEST=' . $secret . "\n");
+        try {
+            foreach ($targets as $target) {
+                $_SESSION = [];
+                $forms = ['contact' => ['recipient' => 'admin@example.com', 'export' => ['fields' => ['name'], 'deliveries' => [$target]]]];
+                $controller = $this->makeController(forms: $forms, auditLog: $audit, root: $root);
+                $_SERVER['REQUEST_METHOD'] = 'POST';
+                $_POST = ['action' => 'test', 'csrf_token' => 'forged'];
+                $before = $audit->list();
+                self::assertSame(302, $controller->handle('admin/forms/contact/exports')['status'], $target['type']);
+                self::assertSame($before, $audit->list());
+                $this->login($controller);
+                $before = $audit->list();
+                $_SERVER['REQUEST_METHOD'] = 'POST';
+                foreach ([null, 'forged'] as $token) {
+                    $_POST = ['action' => 'test'];
+                    if ($token !== null) {
+                        $_POST['csrf_token'] = $token;
+                    }
+                    $response = $controller->handle('admin/forms/contact/exports');
+                    self::assertSame(419, $response['status'], $target['type']);
+                    self::assertStringNotContainsString($secret, $response['body']);
+                    self::assertSame($before, $audit->list());
+                }
+                $_POST['csrf_token'] = $this->csrfToken();
+                $response = $controller->handle('admin/forms/contact/exports');
+                self::assertSame(422, $response['status']);
+                self::assertStringContainsString('Export operation failed.', $response['body']);
+                self::assertStringNotContainsString($secret, $response['body']);
+                self::assertSame($before, $audit->list());
+                self::assertStringNotContainsString($secret, json_encode($audit->list(), JSON_THROW_ON_ERROR));
+            }
+        } finally {
+            putenv('FORMFLOW_EXPORT_CONNECTION_TEST');
+            putenv('FORMFLOW_GIT_TOKEN_CONNECTION_TEST');
+            $entries = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($entries as $entry) {
+                $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            }
+            rmdir($root);
+        }
+    }
+
     public function testExportModeIsSavedFromTheFormAndRejectsUnknownValues(): void
     {
         $repository = new SqliteFormRepository(':memory:');
