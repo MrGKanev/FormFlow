@@ -197,4 +197,61 @@ final class WebhookDeliveryWorkerTest extends TestCase
     {
         return (new \ReflectionProperty($repository, 'pdo'))->getValue($repository);
     }
+
+    public function testWorkerUsesFreshClaimedPayloadUrlAndDeliveryIdentity(): void
+    {
+        $stale = ['id' => 1, 'url' => 'https://old.example.test', 'payload_json' => '{"text":"Old"}', 'attempts' => 0, 'delivery_id' => 'old-id'];
+        $fresh = ['id' => 1, 'url' => 'https://new.example.test', 'payload_json' => '{"text":"New"}', 'attempts' => 1, 'delivery_id' => 'new-id'];
+        $repository = $this->createMock(\formflow\ClaimedWebhookDeliveryRepositoryInterface::class);
+        $repository->method('due')->willReturn([$stale]);
+        $repository->expects($this->once())->method('claimDue')->with(1)->willReturn($fresh);
+        $repository->expects($this->never())->method('claim');
+        $repository->expects($this->once())->method('markQueuedSent')->with(1, 2);
+        $repository->expects($this->never())->method('markQueuedFailed');
+        $transport = $this->createMock(\formflow\DetailedWebhookTransportInterface::class);
+        $transport->expects($this->never())->method('postJson');
+        $transport->expects($this->once())->method('deliver')->with('https://new.example.test', ['text' => 'New'], 'new-id')->willReturn(new \formflow\WebhookTransportResult());
+        self::assertSame(['attempted' => 1, 'sent' => 1, 'failed' => 0, 'pending' => 0, 'skipped' => 0], (new WebhookDeliveryWorker($repository, $transport))->process());
+    }
+
+    public function testSuccessfulWebhookIsNotMarkedFailedWhenSentWriteThrows(): void
+    {
+        $row = ['id' => 1, 'url' => 'https://hooks.example.test', 'payload_json' => '{"text":"Hello"}', 'attempts' => 0, 'delivery_id' => 'delivery-id'];
+        $repository = $this->createMock(\formflow\ClaimedWebhookDeliveryRepositoryInterface::class);
+        $repository->method('due')->willReturn([$row]);
+        $repository->expects($this->once())->method('claimDue')->with(1)->willReturn($row);
+        $transport = new FakeWebhookTransport([null]);
+        $repository->expects($this->once())->method('markQueuedSent')->with(1, 1)->willReturnCallback(static function () use ($transport): never {
+            self::assertCount(1, $transport->requests);
+            throw new \RuntimeException('Database unavailable');
+        });
+        $repository->expects($this->never())->method('markQueuedFailed');
+        try {
+            (new WebhookDeliveryWorker($repository, $transport))->process();
+            self::fail('Persistence failure must be surfaced.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Database unavailable', $exception->getMessage());
+            self::assertCount(1, $transport->requests);
+        }
+    }
+
+    public function testMalformedDeliveryCannotBlockFollowingValidDelivery(): void
+    {
+        $repository = new SqliteWebhookDeliveryRepository(':memory:');
+        $repository->enqueue('contact', 'generic', 'https://hooks.example.test/broken', ['text' => 'Broken']);
+        $badId = $repository->due()[0]['id'];
+        $this->pdo($repository)->prepare('UPDATE webhook_deliveries SET payload_json = ? WHERE id = ?')->execute(['{broken', $badId]);
+        $repository->enqueue('contact', 'generic', 'https://hooks.example.test/valid', ['text' => 'Valid']);
+        $goodId = $repository->due()[1]['id'];
+        $transport = new FakeWebhookTransport([null]);
+        $worker = new WebhookDeliveryWorker($repository, $transport);
+        self::assertSame(['attempted' => 2, 'sent' => 1, 'failed' => 1, 'pending' => 0, 'skipped' => 0], $worker->process());
+        self::assertSame([['url' => 'https://hooks.example.test/valid', 'payload' => ['text' => 'Valid']]], $transport->requests);
+        $rows = array_column($repository->deliveryLog(), null, 'id');
+        self::assertSame('failed', $rows[$badId]['status']);
+        self::assertSame('sent', $rows[$goodId]['status']);
+        self::assertSame([], $repository->due());
+        self::assertSame(0, $worker->process()['attempted']);
+        self::assertCount(1, $transport->requests);
+    }
 }

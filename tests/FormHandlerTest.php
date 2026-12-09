@@ -1197,4 +1197,52 @@ final class FormHandlerTest extends TestCase
         $this->expectExceptionMessage('Too many form fields.');
         $handler->handle('contact');
     }
+
+    public function testApiKeyRotationRejectsOldKeyWithoutSavingOrSending(): void
+    {
+        $keys = new SqliteFormApiKeyRepository(':memory:');
+        $old = $keys->regenerate('contact');
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $mail = new FakeMailSender();
+        $handler = $this->makeHandler(['contact' => $this->contactForm(['require_api_key' => true, 'captcha_provider' => 'none'])], mailSender: $mail, repository: $repository, apiKeys: $keys);
+        $new = $keys->regenerate('contact');
+        $_POST = ['email' => 'ada@example.com', '_key' => $old];
+        try {
+            $handler->handle('contact');
+            self::fail('The rotated key must be rejected.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertSame('Invalid API key.', $exception->getMessage());
+        }
+        self::assertSame(0, $repository->count(null, null));
+        self::assertSame([], $mail->sentMessages);
+        $_POST['_key'] = $new;
+        self::assertSame(200, $handler->handle('contact')->status);
+        self::assertSame(1, $repository->count(null, null));
+        self::assertCount(1, $mail->sentMessages);
+        self::assertArrayNotHasKey('_key', json_decode($repository->find(1)['payload'], true));
+    }
+
+    public function testApiKeyForAnotherFormCannotAuthorizeSubmission(): void
+    {
+        $keys = new SqliteFormApiKeyRepository(':memory:');
+        $contactKey = $keys->regenerate('contact');
+        $supportKey = $keys->regenerate('support');
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $mail = new FakeMailSender();
+        $config = $this->contactForm(['require_api_key' => true, 'captcha_provider' => 'none']);
+        $handler = $this->makeHandler(['contact' => $config, 'support' => $config], mailSender: $mail, repository: $repository, apiKeys: $keys);
+        $_POST = ['email' => 'ada@example.com', '_key' => $contactKey];
+        try {
+            $handler->handle('support');
+            self::fail('Keys must be scoped to their form.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertSame('Invalid API key.', $exception->getMessage());
+        }
+        self::assertSame(0, $repository->count(null, null));
+        self::assertSame([], $mail->sentMessages);
+        $_POST['_key'] = $supportKey;
+        self::assertSame(200, $handler->handle('support')->status);
+        self::assertSame('support', $repository->find(1)['form_id']);
+        self::assertCount(1, $mail->sentMessages);
+    }
 }
