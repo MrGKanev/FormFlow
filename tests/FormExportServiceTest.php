@@ -32,6 +32,8 @@ final class FormExportServiceTest extends TestCase
         putenv('FORMFLOW_TEST_REMOTE');
         putenv('FORMFLOW_TEST_MIRROR');
         putenv('FORMFLOW_GIT_TOKEN_TEST');
+        putenv('FORMFLOW_EXPORT_TEST_ACCESS');
+        putenv('FORMFLOW_EXPORT_TEST_SECRET');
         $entries = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
         foreach ($entries as $entry) {
             $entry->isDir() && !$entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
@@ -265,6 +267,70 @@ final class FormExportServiceTest extends TestCase
         $snapshot = $rows($base . '/entries.snapshot.jsonl');
         self::assertSame(['reset', 'upsert'], array_column($snapshot, '_operation'));
         self::assertSame('Two', $snapshot[1]['name']);
+    }
+
+    /** @return array{0: FormExportService, 1: \Closure} */
+    private function s3Service(bool &$fail): array
+    {
+        putenv('FORMFLOW_EXPORT_TEST_ACCESS=a');
+        putenv('FORMFLOW_EXPORT_TEST_SECRET=b');
+        $http = static function () use (&$fail): array {
+            return ['statusCode' => $fail ? 500 : 200, 'body' => '', 'error' => ''];
+        };
+        $service = new FormExportService($this->root, $this->submissions, new \formflow\ExportDelivery($this->root, $http));
+        return [$service, fn (): array => $this->config([
+            'fields' => ['name'], 'mode' => 'incremental', 'filename' => 'entries.jsonl', 'format' => 'jsonl', 'metadata' => false,
+            'deliveries' => [['enabled' => '1', 'type' => 's3', 'endpoint' => 'https://storage.example.com', 'bucket' => 'public-data', 'region' => 'us-east-1', 'access_key_env' => 'FORMFLOW_EXPORT_TEST_ACCESS', 'secret_key_env' => 'FORMFLOW_EXPORT_TEST_SECRET']],
+        ])];
+    }
+
+    public function testIncrementalCursorIsAcknowledgedOnlyAfterSuccessfulSync(): void
+    {
+        $fail = true;
+        [$service, $config] = $this->s3Service($fail);
+        $first = $this->approve('One');
+        $file = $this->root . '/storage/exports/' . hash('sha256', 'directory') . '/entries.jsonl';
+        $cursor = static fn (): string => json_decode((string) strtok((string) file_get_contents($file), "\n"), true)['_cursor'];
+
+        self::assertSame('failed', $service->run('directory', $config(), true)['result']);
+        $pending = $cursor();
+        // A failed delivery is retried with the same batch and then acknowledged.
+        $fail = false;
+        self::assertSame('pushed', $service->run('directory', $config(), true)['result']);
+        self::assertSame($pending, $cursor());
+
+        // Next change is a delta based on the acknowledged cursor.
+        $second = $this->approve('Two');
+        $fail = true;
+        self::assertSame('failed', $service->run('directory', $config(), true)['result']);
+        // The data changes again before the retry: the superseded delivery is reset for every consumer.
+        $this->submissions->delete($first);
+        $fail = false;
+        self::assertSame('pushed', $service->run('directory', $config(), true)['result']);
+        $rows = array_map(static fn (string $l): array => json_decode($l, true), file($file, FILE_IGNORE_NEW_LINES));
+        self::assertSame(['reset', 'upsert'], array_column($rows, '_operation'));
+        self::assertSame($second, $rows[1]['_id']);
+    }
+
+    public function testSwitchingBetweenFullAndIncrementalModes(): void
+    {
+        $this->approve('One');
+        $base = $this->root . '/storage/exports/' . hash('sha256', 'directory');
+        $full = $this->config(['fields' => ['name'], 'filename' => 'entries.jsonl', 'format' => 'jsonl', 'metadata' => false]);
+        $incremental = $this->config(['fields' => ['name'], 'filename' => 'entries.jsonl', 'format' => 'jsonl', 'metadata' => false, 'mode' => 'incremental']);
+
+        $this->service->run('directory', $full);
+        self::assertSame(['name' => 'One'], json_decode((string) file($base . '/entries.jsonl')[0], true));
+        self::assertFileDoesNotExist($base . '/entries.snapshot.jsonl');
+
+        $state = $this->service->run('directory', $incremental);
+        self::assertSame('exported', $state['result']);
+        self::assertSame('reset', json_decode((string) file($base . '/entries.jsonl')[0], true)['_operation']);
+        self::assertArrayHasKey('cursor', $state);
+
+        $state = $this->service->run('directory', $full);
+        self::assertSame(['name' => 'One'], json_decode((string) file($base . '/entries.jsonl')[0], true));
+        self::assertArrayNotHasKey('cursor', $state);
     }
 
     public function testVolatileTimestampDoesNotRewriteOrCommitUnchangedData(): void

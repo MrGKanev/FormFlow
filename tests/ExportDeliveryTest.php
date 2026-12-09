@@ -131,6 +131,36 @@ final class ExportDeliveryTest extends TestCase
         self::assertSame([['https://storage.example.com/public-data', 'HEAD'], ['https://api.cloudflare.com/client/v4/accounts/' . str_repeat('a', 32) . '/pages/projects/public-directory', 'GET']], $seen);
     }
 
+    public function testSftpConnectionTestOnlyRunsPwd(): void
+    {
+        $batch = null;
+        $delivery = new ExportDelivery($this->root, process: function (array $command) use (&$batch): int {
+            $batch = file_get_contents($command[array_search('-b', $command, true) + 1]);
+            return 0;
+        });
+        $message = $delivery->test(['type' => 'sftp', 'host' => 'example.com', 'username' => 'publisher', 'directory' => '/srv/data', 'private_key_env' => 'FORMFLOW_EXPORT_TEST_KEY', 'known_hosts_env' => 'FORMFLOW_EXPORT_TEST_HOSTS']);
+        self::assertSame("pwd\n", $batch);
+        self::assertStringContainsString('SFTP authentication', $message);
+    }
+
+    public function testCloudflareRejectsAssetsOverTheLimitBeforeUploading(): void
+    {
+        $handle = fopen($this->files['entries.json'], 'r+b');
+        ftruncate($handle, 25 * 1024 * 1024 + 1);
+        fclose($handle);
+        $uploads = 0;
+        $delivery = new ExportDelivery($this->root, function (string $url) use (&$uploads): array {
+            str_ends_with($url, '/upload') && $uploads++;
+            return ['statusCode' => 200, 'body' => json_encode(['success' => true, 'result' => ['jwt' => 'x']]), 'error' => ''];
+        });
+        $this->expectException(RuntimeException::class);
+        try {
+            $delivery->deliver('directory', ['type' => 'cloudflare', 'account_id' => str_repeat('a', 32), 'project' => 'public-directory', 'branch' => 'main', 'directory' => '', 'dedicated_project' => true, 'token_env' => 'FORMFLOW_EXPORT_TEST_TOKEN'], $this->files, 1);
+        } finally {
+            self::assertSame(0, $uploads);
+        }
+    }
+
     public function testPartialFailureRetriesOnlyUnacknowledgedDestinations(): void
     {
         $calls = [];

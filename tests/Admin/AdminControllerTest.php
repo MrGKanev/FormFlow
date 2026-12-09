@@ -1334,6 +1334,23 @@ final class AdminControllerTest extends TestCase
         }
     }
 
+    public function testExportModeIsSavedFromTheFormAndRejectsUnknownValues(): void
+    {
+        $repository = new SqliteFormRepository(':memory:');
+        $forms = ['contact' => ['recipient' => 'admin@example.com', 'allowed_origins' => ['https://example.com']]];
+        $controller = $this->makeController(forms: $forms, formRepository: $repository);
+        $this->login($controller);
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = ['action' => 'save', 'csrf_token' => $this->csrfToken(), 'export' => ['enabled' => '1', 'fields' => 'name', 'mode' => 'incremental']];
+        $controller->handle('admin/forms/contact/exports');
+        self::assertSame('incremental', $repository->all()['contact']['export']['mode']);
+        self::assertStringContainsString('<option value="incremental" selected', $controller->handle('admin/forms/contact/exports')['body']);
+
+        $_POST['export']['mode'] = 'delta';
+        $controller->handle('admin/forms/contact/exports');
+        self::assertSame('incremental', $repository->all()['contact']['export']['mode']);
+    }
+
     public function testPublicationApprovalRequiresCsrfAndDoesNotChangeEmailStatus(): void
     {
         $submissions = new SqliteSubmissionRepository(':memory:');
