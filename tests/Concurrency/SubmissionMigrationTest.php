@@ -67,9 +67,10 @@ final class SubmissionMigrationTest extends TestCase
                 self::assertSame("migrated\n", $result, (string) stream_get_contents($pipes[2]));
             }
             $columns = $pdo->query('PRAGMA table_info(submissions)')->fetchAll(PDO::FETCH_COLUMN, 1);
-            foreach (['reviewed_at', 'locked_at', 'mail_attempted_at', 'mail_attempts', 'mail_next_attempt_at', 'mail_retryable', 'geo_country', 'geo_city', 'delivery_recipient', 'internal_notes', 'internal_tags'] as $column) {
+            foreach (['publication_approval', 'reviewed_at', 'locked_at', 'mail_attempted_at', 'mail_attempts', 'mail_next_attempt_at', 'mail_retryable', 'geo_country', 'geo_city', 'delivery_recipient', 'internal_notes', 'internal_tags'] as $column) {
                 self::assertContains($column, $columns);
             }
+            self::assertSame(['pending', 'pending', 'pending'], $pdo->query('SELECT publication_approval FROM submissions ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
             self::assertSame('pending_mail', $pdo->query('SELECT status FROM submissions WHERE id = 1')->fetchColumn());
             self::assertNull($pdo->query('SELECT geo_country FROM submissions WHERE id = 1')->fetchColumn());
             self::assertSame(3, (int) $pdo->query('SELECT COUNT(*) FROM submissions_search')->fetchColumn());

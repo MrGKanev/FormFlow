@@ -7,7 +7,7 @@ namespace formflow;
 use PDO;
 use RuntimeException;
 
-final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface
+final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface, SubmissionApprovalRepositoryInterface
 {
     private PDO $pdo;
 
@@ -358,6 +358,28 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         }
     }
 
+    public function setApproval(int $submissionId, string $approval): void
+    {
+        if (!in_array($approval, ['pending', 'approved', 'rejected'], true)) {
+            throw new \InvalidArgumentException('Invalid publication approval.');
+        }
+        $statement = $this->pdo->prepare('UPDATE submissions SET publication_approval = :approval WHERE id = :id');
+        $statement->execute(['approval' => $approval, 'id' => $submissionId]);
+    }
+
+    public function iterateApproved(string $formId): iterable
+    {
+        $statement = $this->pdo->prepare("SELECT id, payload FROM submissions WHERE form_id = :form_id AND publication_approval = 'approved' AND status NOT LIKE 'blocked_%' ORDER BY id ASC");
+        $statement->execute(['form_id' => $formId]);
+        while (($row = $statement->fetch()) !== false) {
+            yield $row;
+        }
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return list<array<string, mixed>>
+     */
     public function findByIds(array $ids): array
     {
         $ids = array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
@@ -650,6 +672,7 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         $this->upgradeSubmissionColumns();
 
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submissions_form_id ON submissions(form_id)');
+        $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submissions_publication ON submissions(form_id, publication_approval, id)');
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status)');
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submissions_created_at ON submissions(created_at)');
         $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submissions_form_status_created_at ON submissions(form_id, status, created_at)');
@@ -660,6 +683,7 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
     private function upgradeSubmissionColumns(): void
     {
         $required = [
+            'publication_approval' => "TEXT NOT NULL DEFAULT 'pending'",
             'delivery_recipient' => 'TEXT',
             'internal_notes' => 'TEXT',
             'internal_tags' => 'TEXT',

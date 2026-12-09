@@ -24,6 +24,7 @@ use InvalidArgumentException;
  *     delivery_channels: list<string>,
  *     uploads: UploadConfig,
  *     auto_reply: AutoReplyConfig,
+ *     export: array<string, mixed>,
  *     success_redirect?: string,
  *     notification_overrides?: array<string, string>,
  *     blocked_patterns?: list<string>
@@ -109,6 +110,7 @@ final class FormConfigValidator
         }
 
         $config['auto_reply'] = self::autoReplyFromAdminInput($input);
+        $config['export'] = ExportConfig::normalize(null);
 
         return [$formId, $config];
     }
@@ -189,6 +191,7 @@ final class FormConfigValidator
         }
 
         $normalized['auto_reply'] = self::autoReplyFromConfig($config['auto_reply'] ?? []);
+        $normalized['export'] = ExportConfig::normalize($config['export'] ?? null);
 
         return $normalized;
     }

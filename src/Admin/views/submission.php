@@ -55,6 +55,22 @@ $statusClass = 'status-' . preg_replace('/[^a-z0-9_-]+/i', '-', strtolower($subm
 </div>
 
 <section class="panel">
+    <h2>Publication approval</h2>
+    <p class="muted">Only approved submissions can appear in public exports. Reviewing a submission does not approve it.</p>
+    <p class="banner">Deleting or rejecting a published submission removes it from future exports. Copies may remain in Git history, backups and previous deployments.</p>
+    <form method="POST" action="/admin/submissions/<?= (int) $submission['id'] ?>/action">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="action" value="publication_approval">
+        <label><span>Public export status</span><select name="approval">
+            <?php foreach (['pending', 'approved', 'rejected'] as $approval): ?>
+                <option value="<?= $approval ?>"<?= ($submission['publication_approval'] ?? 'pending') === $approval ? ' selected' : '' ?>><?= ucfirst($approval) ?></option>
+            <?php endforeach; ?>
+        </select></label>
+        <button type="submit">Save publication approval</button>
+    </form>
+</section>
+
+<section class="panel">
     <div class="section-heading"><h2 id="internal-notes-heading">Internal notes and tags</h2></div>
     <p class="muted">Visible only to administrators and not included in outgoing notifications.</p>
     <?php $internalTags = json_decode((string) ($submission['internal_tags'] ?? '[]'), true); ?>

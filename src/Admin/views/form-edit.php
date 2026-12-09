@@ -25,6 +25,7 @@ $globalStatus = static fn (string $key): string => (string) ($integrationSetting
         <p class="page-meta">Changes are stored as a database-backed form configuration.</p>
     </div>
     <div class="header-actions">
+        <a href="/admin/forms/<?= rawurlencode($formId) ?>/exports" class="button secondary">Export &amp; Synchronization</a>
         <a href="/admin/forms" class="button secondary">Back to forms</a>
     </div>
 </div>

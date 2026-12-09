@@ -11,3 +11,6 @@
 /storage/runtime/
 /storage/backups/
 /storage/geoip/
+
+/storage/exports/
+/storage/export-git/

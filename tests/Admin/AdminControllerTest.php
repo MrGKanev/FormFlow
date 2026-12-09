@@ -1278,6 +1278,73 @@ final class AdminControllerTest extends TestCase
         $this->assertArrayNotHasKey('notification_channels', $forms['newsletter']);
     }
 
+    public function testPublicExportConfigurationRequiresAuthenticationAndCsrfAndSurvivesFormEdits(): void
+    {
+        $directory = sys_get_temp_dir() . '/formflow-admin-export-' . bin2hex(random_bytes(6));
+        mkdir($directory);
+        $root = (string) realpath($directory);
+        $submissions = new SqliteSubmissionRepository(':memory:');
+        $id = $submissions->create('contact', ['name' => '<script>alert(1)</script>', 'email' => 'private@example.com'], null);
+        $submissions->setApproval($id, 'approved');
+        $repository = new SqliteFormRepository(':memory:');
+        $forms = ['contact' => ['recipient' => 'admin@example.com', 'allowed_origins' => ['https://example.com']]];
+        $controller = $this->makeController(submissions: $submissions, forms: $forms, formRepository: $repository, root: $root);
+        try {
+            self::assertSame(302, $controller->handle('admin/forms/contact/exports')['status']);
+            $this->login($controller);
+            self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['action' => 'save', 'export' => ['enabled' => '1', 'fields' => 'name']];
+            self::assertSame(419, $controller->handle('admin/forms/contact/exports')['status']);
+            self::assertSame([], $repository->all());
+            $_POST['csrf_token'] = $this->csrfToken();
+            self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
+            self::assertSame(['name'], $repository->all()['contact']['export']['fields']);
+            $controller = $this->makeController(submissions: $submissions, forms: $repository->all(), formRepository: $repository, root: $root);
+            $_SERVER['REQUEST_METHOD'] = 'GET';
+            $this->login($controller);
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['action' => 'preview', 'csrf_token' => $this->csrfToken()];
+            $preview = $controller->handle('admin/forms/contact/exports');
+            self::assertSame(200, $preview['status']);
+            self::assertStringContainsString('&lt;script&gt;', $preview['body']);
+            self::assertStringNotContainsString('private@example.com', $preview['body']);
+            $_POST['action'] = 'export';
+            self::assertSame(200, $controller->handle('admin/forms/contact/exports')['status']);
+            $state = (new \formflow\FormExportService($root, $submissions))->status('contact');
+            self::assertSame(1, $state['record_count']);
+            $_POST = ['recipient' => 'changed@example.com', 'allowed_origins' => 'https://example.com', 'csrf_token' => $this->csrfToken()];
+            self::assertSame(302, $controller->handle('admin/forms/contact/edit')['status']);
+            self::assertSame(['name'], $repository->all()['contact']['export']['fields']);
+            self::assertTrue($repository->all()['contact']['export']['enabled']);
+        } finally {
+            $entries = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($entries as $entry) {
+                $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            }
+            rmdir($root);
+        }
+    }
+
+    public function testPublicationApprovalRequiresCsrfAndDoesNotChangeEmailStatus(): void
+    {
+        $submissions = new SqliteSubmissionRepository(':memory:');
+        $id = $submissions->create('contact', ['name' => 'Ada'], null, 'pending_mail');
+        $controller = $this->makeController(submissions: $submissions);
+        $this->login($controller);
+        self::assertSame('pending', $submissions->find($id)['publication_approval']);
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = ['action' => 'publication_approval', 'approval' => 'approved'];
+        self::assertSame(419, $controller->handle('admin/submissions/' . $id . '/action')['status']);
+        $_POST['csrf_token'] = $this->csrfToken();
+        self::assertSame(302, $controller->handle('admin/submissions/' . $id . '/action')['status']);
+        self::assertSame('approved', $submissions->find($id)['publication_approval']);
+        self::assertSame('pending_mail', $submissions->find($id)['status']);
+        $_POST['approval'] = 'invalid';
+        self::assertSame(422, $controller->handle('admin/submissions/' . $id . '/action')['status']);
+        self::assertSame('approved', $submissions->find($id)['publication_approval']);
+    }
+
     public function testSubmissionActionsReviewDeleteAndExport(): void
     {
         $submissions = new SqliteSubmissionRepository(':memory:');

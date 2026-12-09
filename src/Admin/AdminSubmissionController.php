@@ -161,6 +161,19 @@ final class AdminSubmissionController
             return ['status' => 302, 'body' => '', 'redirect' => '/admin/submissions/' . $id];
         }
 
+        if ($action === 'publication_approval') {
+            if (!$this->submissions instanceof \formflow\SubmissionApprovalRepositoryInterface) {
+                return $this->htmlResponse(503, '<h1>Publication approval is unavailable.</h1>');
+            }
+            $approval = $_POST['approval'] ?? '';
+            if (!is_string($approval) || !in_array($approval, ['pending', 'approved', 'rejected'], true)) {
+                return $this->htmlResponse(422, '<h1>Invalid publication approval.</h1>');
+            }
+            $this->submissions->setApproval($id, $approval);
+            $this->recordAudit('submission.publication_approval', 'Set submission #' . $id . ' publication approval to ' . $approval . '.');
+            return ['status' => 302, 'body' => '', 'redirect' => '/admin/submissions/' . $id];
+        }
+
         if ($action === 'review') {
             $this->submissions->markReviewed($id);
             $this->recordAudit('submission.review', 'Marked submission #' . $id . ' reviewed.');

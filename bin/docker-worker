@@ -8,6 +8,7 @@ while :; do
     if [ -f storage/runtime/.env ]; then
         php bin/formflow mail:work --limit=100 || true
         php bin/formflow webhooks:retry --limit=100 || true
+        php bin/formflow exports:work || true
         if [ "${FORMFLOW_AUTO_BACKUP:-1}" = 1 ]; then
             php bin/formflow backup:scheduled --directory=/var/backups/formflow || true
         fi

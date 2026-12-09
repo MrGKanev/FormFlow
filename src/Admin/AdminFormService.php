@@ -62,6 +62,7 @@ final class AdminFormService
     public function update(string $formId, array $input): void
     {
         [, $config] = FormConfigValidator::fromAdminInput($input, $formId);
+        $config['export'] = \formflow\ExportConfig::normalize($this->forms[$formId]['export'] ?? null);
         $this->formRepository->update($formId, $config);
     }
 

@@ -140,6 +140,7 @@ final class AdminController
             '#^admin/submissions/(\d+)/uploads/([^/]+)$#' => fn (array $matches): array => $this->submissionController()->download((int) $matches[1], rawurldecode((string) $matches[2])),
             '#^admin/submissions/(\d+)/action$#' => fn (array $matches): array => $this->submissionController()->action((int) $matches[1]),
             '#^admin/delivery/(\d+)/replay$#' => fn (array $matches): array => $this->submissionController()->replayWebhook((int) $matches[1]),
+            '#^admin/forms/([^/]+)/exports$#' => fn (array $matches): array => (new AdminExportController($this->forms, $this->formRepository, $this->submissions, $this->root(), $this->auditLog, $this->auth, $this->renderer()))->handle(rawurldecode((string) $matches[1])),
             '#^admin/forms/([^/]+)/edit$#' => fn (array $matches): array => $this->formController()->edit((string) $matches[1]),
             '#^admin/forms/([^/]+)/delete$#' => fn (array $matches): array => $this->formController()->delete((string) $matches[1]),
         ];

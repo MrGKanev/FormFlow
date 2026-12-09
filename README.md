@@ -361,3 +361,155 @@ python3 tests/Smoke/docker_operations.py --image=formflow-test
 ```
 
 This test creates isolated named volumes, uses the null email transport, checks API authorization and queue health, restores a full backup, verifies restart persistence, and removes its temporary container and volumes. CI runs it after the PHP 8.4/8.5 test matrix passes.
+
+## Automated public exports and Git synchronization
+
+The optional first phase of [issue #4](https://github.com/MrGKanev/FormFlow/issues/4)
+publishes full JSON snapshots of **approved submissions only**. Existing forms
+and submissions remain private by default. It requires PHP as usual; Git and an
+SSH client are needed only for Git synchronization (both are in the Docker image).
+There are no provider API calls or paid services.
+
+1. Open a submission and set **Publication approval → Approved**. Pending and
+   rejected submissions, including legacy submissions, are excluded. **Mark
+   reviewed** and email delivery status do not grant publication approval. Blocked
+   spam submissions remain excluded even if approved.
+2. Open **Forms → Edit → Export & Synchronization**. Select the payload fields
+   that are safe to publish, one per line or comma-separated. No fields are
+   selected automatically. An empty allowlist cannot enable exports.
+3. Set a relative JSON filename, such as `entries.json` or `catalog/entries.json`,
+   and enable exports. Choose an interval from 5 to 10080 minutes (15 by default).
+4. Optionally enter an HTTPS or SSH Git repository URL, an **existing** branch,
+   and a target directory, such as `data`. This works with GitHub, GitLab, Gitea,
+   Forgejo and other HTTPS/SSH Git servers. Initialize an empty repository with a
+   first commit before using it. Save settings, preview the selected fields, test
+   the connection, then use **Export Now** or **Sync Now**.
+
+Actions use saved settings. **Export Now** writes locally; **Sync Now** writes
+locally and pushes if a repository is configured. Both require exports to be
+enabled. Preview shows at most 20 approved records and never writes an export.
+Connection testing verifies branch read access; actual synchronization verifies
+write access. Commit messages support `{form_id}`, `{count}`, and `{date}` (UTC).
+
+Local output is private at
+`storage/exports/<SHA-256 of form ID>/<filename>`. The exact path, count, byte size,
+last export/sync, next attempt, consecutive failures and last 20 operations are
+shown in the administration page. The export directory is outside `public/`; copy
+or mount **only the generated file** if serving it directly with Nginx or Apache.
+The output looks like:
+
+```json
+{"schema_version":"1.0","entries":[{"name":"Example Company","website":"https://example.com"}],"total_records":1}
+```
+
+Only selected top-level scalar payload values are included. Missing values and
+nested values (including upload descriptors with private paths) become JSON null;
+empty strings stay empty strings. Database columns, IP hashes, internal notes,
+credentials and upload contents are never added. Records are ordered by submission
+ID. New approvals, updated payloads, rejection and deletion are reflected in the
+next full snapshot. Optional field selection must be reviewed as a publication
+decision: selecting an email or other personal field deliberately makes it public.
+
+### Scheduling and recovery
+
+The Docker worker checks exports every minute. On a regular installation, run
+cron as the application user so exports and shared lock files remain writable:
+
+```cron
+* * * * * cd /path/to/FormFlow && php bin/formflow exports:work
+```
+
+Each form uses its own configured interval, grouping changes into one snapshot.
+Manual commands:
+
+```sh
+php bin/formflow exports:run --form=directory
+php bin/formflow exports:run --form=directory --sync
+php bin/formflow exports:work
+```
+
+Commands also accept `--root=/path/to/FormFlow`. Disabled forms do nothing. The
+worker continues other forms after a failed job and exits nonzero if any job
+fails. Per-form locks prevent overlap between HTTP actions and workers. A failed
+job retries automatically after exponential delays of 2, 4, 8, … minutes, capped
+at 24 hours; a manual run can retry immediately. The next normal interval begins
+after a successful run. No retry loop runs inside submission requests.
+
+Snapshots stream to a temporary file and replace the previous file atomically.
+SHA-256 checksums detect actual file changes; there is no volatile timestamp in
+the published content. Unchanged data does not rewrite the local file or create
+another Git commit. Git uses a dedicated checkout under `storage/export-git/`,
+stages and commits only the generated path, disables hooks, and never force pushes.
+A rejected push leaves the valid local snapshot and original database intact;
+the next attempt fetches the latest remote branch and rebuilds the commit. Network
+commands time out after 60 seconds each. Error history contains generic errors,
+not remote command output that might expose credentials. Check filesystem access,
+Git server permissions, branch existence, host keys and network access when a job
+fails. Export data and private runtime/Git working files are excluded from Git and
+Docker build contexts; they are rebuildable and are not part of FormFlow backups.
+
+### Authentication and Docker
+
+Never put a token/password in the repository URL or in form settings. For HTTPS,
+configure a server environment variable such as `FORMFLOW_GIT_TOKEN_DIRECTORY`,
+then enter **that variable's name** in the form. Set the HTTPS Git username to
+the value required by the provider: for example, `oauth2` for GitLab,
+`x-access-token` for GitHub, or your account username for Gitea/Forgejo.
+Git receives the token through a
+private askpass helper and environment, never command arguments or commit data.
+Use a token scoped to writing the target repository. `.env` is loaded by HTTP and
+CLI commands; protect it like the existing SMTP credentials. Tokens can also be
+provided directly to both container services through a private Compose override.
+
+For SSH, install a restricted deploy key and trusted `known_hosts` file readable
+by the worker/web user. Host verification is strict and authentication is
+noninteractive. A server-managed `FORMFLOW_GIT_SSH_COMMAND` can select an identity
+and host-key file; it is an operator setting, never an administrator form field.
+For example, after preparing `/private/formflow-git` with suitable permissions for
+container user `www-data`, use a Compose override:
+
+```yaml
+services:
+  formflow:
+    volumes:
+      - /private/formflow-git:/run/formflow-git:ro
+    environment:
+      FORMFLOW_GIT_SSH_COMMAND: "ssh -i /run/formflow-git/id_ed25519 -oIdentitiesOnly=yes -oBatchMode=yes -oStrictHostKeyChecking=yes -oUserKnownHostsFile=/run/formflow-git/known_hosts"
+  worker:
+    volumes:
+      - /private/formflow-git:/run/formflow-git:ro
+    environment:
+      FORMFLOW_GIT_SSH_COMMAND: "ssh -i /run/formflow-git/id_ed25519 -oIdentitiesOnly=yes -oBatchMode=yes -oStrictHostKeyChecking=yes -oUserKnownHostsFile=/run/formflow-git/known_hosts"
+```
+
+The existing writable storage mount holds snapshots and isolated Git checkouts;
+the application filesystem can remain read-only. No application database,
+configuration or credentials are copied to the target repository. Do not mount
+the entire FormFlow storage directory into a public website.
+
+### Static deployment and deletion limits
+
+With target directory `data` and filename `entries.json`, a static site reads the
+file from its own deployment:
+
+```js
+const { entries } = await fetch('/data/entries.json').then(response => response.json());
+```
+
+Commit the static site's HTML/assets independently. Cloudflare Pages, GitHub
+Pages, Netlify, Vercel or a self-hosted web server can serve this JSON alongside
+the site; visitors never call FormFlow. The deployed snapshot stays available
+while FormFlow is offline. Set an appropriate sync interval for hosting quotas.
+
+Deletion or rejection removes records from **future snapshots only**. Earlier
+Git commits, local files under old filenames, backups, CDN caches and previous
+hosting deployments may retain copies. Disabling exports does not retract already
+published files. A GDPR erasure request can require rewriting Git history,
+removing old output paths, purging deployments/caches and applying backup retention
+separately. Do not publish information whose deletion requirements cannot be met
+by this workflow.
+
+This phase intentionally uses JSON, one destination per form, full snapshots and
+interval scheduling. CSV/XML/JSONL, field renaming, arbitrary filters, incremental
+exports, event/webhook triggers, cron expressions and direct hosting/S3/SFTP
+integrations from the later proposed phases are not implemented.

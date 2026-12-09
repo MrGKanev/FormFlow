@@ -142,6 +142,8 @@ function cliUsage(): void
     fwrite(STDERR, "  php bin/formflow backup:scheduled --directory=/private/backups\n");
     fwrite(STDERR, "  php bin/formflow delivery:status\n");
     fwrite(STDERR, "  php bin/formflow delivery:check [--notify]\n");
+    fwrite(STDERR, "  php bin/formflow exports:work\n");
+    fwrite(STDERR, "  php bin/formflow exports:run --form=contact [--sync]\n");
     fwrite(STDERR, "  Optional: --root=/path/to/application\n");
 }
 
@@ -242,6 +244,32 @@ try {
         );
         $heartbeat->completed('mail', $summary);
         exit($summary['failed'] > 0 ? 1 : 0);
+    }
+
+    if ($command === 'exports:work' || $command === 'exports:run') {
+        if (!is_file($databasePath)) {
+            throw new RuntimeException('Submission database is unavailable.');
+        }
+        $configuredForms = require $root . '/config/forms.php';
+        $forms = array_merge($configuredForms, (new SqliteFormRepository($databasePath))->all());
+        $service = new \formflow\FormExportService($root, new SqliteSubmissionRepository($databasePath));
+        $formId = $command === 'exports:run' ? cliRequiredOption($argv, 'form') : null;
+        if ($formId !== null && !isset($forms[$formId])) {
+            throw new RuntimeException('Form not found.');
+        }
+        $failed = false;
+        foreach ($formId === null ? $forms : [$formId => $forms[$formId]] as $id => $config) {
+            try {
+                $result = $service->run($id, $config['export'] ?? [], $command === 'exports:work' || in_array('--sync', $argv, true), $command === 'exports:work');
+                echo json_encode(['form_id' => $id, 'result' => $result['result']], JSON_THROW_ON_ERROR) . PHP_EOL;
+                $failed = $failed || $result['result'] === 'failed';
+            } catch (Throwable) {
+                // Continue other forms without printing credentials from configuration errors.
+                fwrite(STDERR, 'Export failed for form ' . $id . '.' . PHP_EOL);
+                $failed = true;
+            }
+        }
+        exit($failed ? 1 : 0);
     }
 
     if ($command === 'webhooks:retry') {
