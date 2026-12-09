@@ -8,6 +8,7 @@ use formflow\FormApiKeyRepositoryInterface;
 use formflow\FormConfigRepositoryInterface;
 use formflow\FormConfigValidator;
 use InvalidArgumentException;
+use Throwable;
 
 final class AdminFormService
 {
@@ -35,7 +36,12 @@ final class AdminFormService
         }
 
         $this->formRepository->create($formId, $config);
-        $this->apiKeys->regenerate($formId);
+        try {
+            $this->apiKeys->regenerate($formId);
+        } catch (Throwable $exception) {
+            $this->formRepository->delete($formId);
+            throw $exception;
+        }
 
         return $formId;
     }

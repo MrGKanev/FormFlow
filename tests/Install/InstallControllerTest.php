@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace formflow\Tests\Install;
 
 use formflow\Install\InstallController;
+use formflow\Install\InstallWriteSpy;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/InstallWriteSpy.php';
 
 final class InstallControllerTest extends TestCase
 {
@@ -27,6 +30,7 @@ final class InstallControllerTest extends TestCase
 
     protected function tearDown(): void
     {
+        InstallWriteSpy::$failDestination = null;
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_destroy();
         }
@@ -423,5 +427,43 @@ final class InstallControllerTest extends TestCase
         } finally {
             chmod($this->adminConfigPath, 0644);
         }
+    }
+    public static function failedWriteTargets(): iterable
+    {
+        yield 'admin config' => ['admin'];
+        yield 'environment' => ['env'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('failedWriteTargets')]
+    public function testFailedInstallationLeavesNoEnvironmentAndRestoresAdminConfig(string $target): void
+    {
+        $before = file_get_contents($this->adminConfigPath);
+        $controller = $this->makeController();
+        $controller->handle();
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = $this->validPayload() + ['csrf_token' => $this->csrfToken()];
+        InstallWriteSpy::$failDestination = $target === 'admin' ? $this->adminConfigPath : $this->envPath;
+        $response = $controller->handle();
+        self::assertSame(503, $response->status);
+        self::assertFileDoesNotExist($this->envPath);
+        self::assertSame($before, file_get_contents($this->adminConfigPath));
+        self::assertSame([], glob($this->envPath . '.tmp.*'));
+        self::assertSame([], glob($this->adminConfigPath . '.tmp.*'));
+        self::assertStringContainsString('Unable to complete installation.', $response->body);
+        InstallWriteSpy::$failDestination = null;
+        self::assertSame(302, $controller->handle()->status);
+    }
+
+    public function testRepeatedInstallationCannotReplaceExistingCredentials(): void
+    {
+        $controller = $this->makeController();
+        $controller->handle();
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = $this->validPayload() + ['csrf_token' => $this->csrfToken()];
+        self::assertSame(302, $controller->handle()->status);
+        $before = [file_get_contents($this->envPath), file_get_contents($this->adminConfigPath)];
+        $_POST['admin_password'] = 'replacement-password';
+        self::assertSame(403, $controller->handle()->status);
+        self::assertSame($before, [file_get_contents($this->envPath), file_get_contents($this->adminConfigPath)]);
     }
 }

@@ -6,6 +6,7 @@ namespace formflow\Install;
 
 use formflow\HttpResponse;
 use InvalidArgumentException;
+use Throwable;
 
 final class InstallController
 {
@@ -38,6 +39,10 @@ final class InstallController
 
     public function handle(): HttpResponse
     {
+        if (is_file($this->envPath)) {
+            return $this->htmlResponse(403, '<h1>Already installed.</h1>');
+        }
+
         if (session_status() !== PHP_SESSION_ACTIVE) {
             session_start();
         }
@@ -70,8 +75,26 @@ final class InstallController
             return $this->htmlResponse(422, $this->renderForm($error, $_POST, $checks, true));
         }
 
-        $this->writeEnv($_POST);
-        $this->addAllowedIp();
+        $previousAdmin = is_file($this->adminConfigPath) ? file_get_contents($this->adminConfigPath) : null;
+        if ($previousAdmin === false) {
+            return $this->htmlResponse(503, '<h1>Unable to read the admin configuration.</h1>');
+        }
+        $adminWritten = false;
+        try {
+            $this->addAllowedIp();
+            $adminWritten = true;
+            // Publish .env last: its presence enables the installed application.
+            $this->writeEnv($_POST);
+        } catch (Throwable) {
+            if ($adminWritten) {
+                if ($previousAdmin === null) {
+                    unlink($this->writableConfigPath($this->adminConfigPath));
+                } else {
+                    $this->atomicWrite($this->adminConfigPath, $previousAdmin);
+                }
+            }
+            return $this->htmlResponse(503, $this->renderForm('Unable to complete installation. Please retry.', $_POST, $checks, true));
+        }
 
         return HttpResponse::redirect('/admin/login');
     }
