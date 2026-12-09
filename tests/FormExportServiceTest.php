@@ -244,6 +244,29 @@ final class FormExportServiceTest extends TestCase
         self::assertSame('unchanged', $this->service->run('directory', $config)['result']);
     }
 
+    public function testIncrementalWritesDeltaAndFullRecoverySnapshot(): void
+    {
+        $first = $this->approve('One');
+        $config = $this->config(['fields' => ['name'], 'mode' => 'incremental', 'filename' => 'entries.jsonl', 'format' => 'jsonl', 'metadata' => false]);
+        $base = $this->root . '/storage/exports/' . hash('sha256', 'directory');
+        $rows = static fn (string $file): array => array_map(static fn (string $l): array => json_decode($l, true), file($file, FILE_IGNORE_NEW_LINES));
+
+        self::assertSame('exported', $this->service->run('directory', $config)['result']);
+        self::assertSame(['reset', 'upsert'], array_column($rows($base . '/entries.jsonl'), '_operation'));
+        $cursor = $rows($base . '/entries.jsonl')[0]['_cursor'];
+        self::assertSame('unchanged', $this->service->run('directory', $config)['result']);
+
+        $second = $this->approve('Two');
+        $this->submissions->delete($first);
+        self::assertSame('exported', $this->service->run('directory', $config)['result']);
+        $delta = $rows($base . '/entries.jsonl');
+        self::assertSame([['delete', $first], ['upsert', $second]], array_map(static fn (array $r): array => [$r['_operation'], $r['_id']], $delta));
+        self::assertSame($cursor, $delta[0]['_base_cursor']);
+        $snapshot = $rows($base . '/entries.snapshot.jsonl');
+        self::assertSame(['reset', 'upsert'], array_column($snapshot, '_operation'));
+        self::assertSame('Two', $snapshot[1]['name']);
+    }
+
     public function testVolatileTimestampDoesNotRewriteOrCommitUnchangedData(): void
     {
         $this->approve();

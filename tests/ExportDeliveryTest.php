@@ -119,6 +119,18 @@ final class ExportDeliveryTest extends TestCase
         self::assertCount(5, $calls);
     }
 
+    public function testConnectionTestUsesReadOnlyRequests(): void
+    {
+        $seen = [];
+        $delivery = new ExportDelivery($this->root, function (string $url, string $body, array $headers, array $options) use (&$seen): array {
+            $seen[] = [$url, $options[CURLOPT_CUSTOMREQUEST]];
+            return ['statusCode' => 200, 'body' => json_encode(['success' => true, 'result' => []]), 'error' => ''];
+        });
+        self::assertStringContainsString('S3 bucket is readable', $delivery->test($this->s3()));
+        self::assertStringContainsString('Cloudflare Pages project is readable', $delivery->test(['type' => 'cloudflare', 'account_id' => str_repeat('a', 32), 'project' => 'public-directory', 'branch' => 'main', 'directory' => '', 'dedicated_project' => true, 'token_env' => 'FORMFLOW_EXPORT_TEST_TOKEN']));
+        self::assertSame([['https://storage.example.com/public-data', 'HEAD'], ['https://api.cloudflare.com/client/v4/accounts/' . str_repeat('a', 32) . '/pages/projects/public-directory', 'GET']], $seen);
+    }
+
     public function testPartialFailureRetriesOnlyUnacknowledgedDestinations(): void
     {
         $calls = [];
