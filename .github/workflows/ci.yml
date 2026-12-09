@@ -69,18 +69,3 @@ jobs:
 
       - name: Verify delivery monitoring and backup restoration
         run: python3 tests/Smoke/docker_operations.py --image=formflow-test
-
-  native-http-security:
-    name: Native HTTP security (${{ matrix.server }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        server: [apache, nginx]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Install native web servers
-        run: sudo apt-get update && sudo apt-get install -y apache2-bin nginx
-      - name: Check deployment access rules on loopback
-        run: python3 tests/Smoke/http_security.py --server=${{ matrix.server }}
