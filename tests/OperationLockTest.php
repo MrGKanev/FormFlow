@@ -35,4 +35,31 @@ final class OperationLockTest extends TestCase
             $backup->release();
         }
     }
+
+    public function testExplicitReleaseIsIdempotentWhileLockObjectRemainsAlive(): void
+    {
+        $first = OperationLock::acquire($this->root, true, 0);
+        $first->release();
+        $first->release();
+        $second = OperationLock::acquire($this->root, true, 0);
+        try {
+            self::assertNotSame($first, $second);
+        } finally {
+            $second->release();
+        }
+    }
+
+    public function testSymlinkOperationLockIsRejectedWithoutTouchingItsTarget(): void
+    {
+        file_put_contents($this->root . '/private', 'keep');
+        symlink($this->root . '/private', $this->root . '/storage/runtime/operations.lock');
+        try {
+            OperationLock::acquire($this->root, true, 0);
+            self::fail('A symlink must not be used as the application lock.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('Invalid operation lock path.', $exception->getMessage());
+        }
+        self::assertSame('keep', file_get_contents($this->root . '/private'));
+        self::assertTrue(is_link($this->root . '/storage/runtime/operations.lock'));
+    }
 }

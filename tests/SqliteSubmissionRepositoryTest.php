@@ -423,4 +423,27 @@ final class SqliteSubmissionRepositoryTest extends TestCase
             rmdir($root);
         }
     }
+
+    public function testBulkDeletionWithMalformedUploadMetadataPreservesOtherFiles(): void
+    {
+        $root = sys_get_temp_dir() . '/formflow-delete-metadata-' . bin2hex(random_bytes(6));
+        mkdir($root);
+        file_put_contents($root . '/1', 'keep');
+        file_put_contents($root . '/valid', 'delete');
+        $repository = new SqliteSubmissionRepository(':memory:', $root);
+        $malformed = $repository->create('contact', ['file' => ['type' => 'upload', 'stored_name' => true]], null);
+        $valid = $repository->create('contact', ['file' => ['type' => 'upload', 'stored_name' => 'valid']], null);
+        try {
+            $repository->deleteMany([$malformed, $valid]);
+            self::assertSame(0, $repository->count(null, null));
+            self::assertFileExists($root . '/1');
+            self::assertSame('keep', file_get_contents($root . '/1'));
+            self::assertFileDoesNotExist($root . '/valid');
+        } finally {
+            foreach (glob($root . '/*') as $path) {
+                unlink($path);
+            }
+            rmdir($root);
+        }
+    }
 }

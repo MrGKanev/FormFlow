@@ -79,4 +79,59 @@ final class UploadFileCleanerTest extends TestCase
             rmdir($root);
         }
     }
+
+    public static function invalidStoredNames(): iterable
+    {
+        yield 'integer' => [1];
+        yield 'boolean' => [true];
+        yield 'array' => [['name' => '1']];
+        yield 'object' => [(object) ['name' => '1']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidStoredNames')]
+    public function testMalformedStoredNameCannotDeleteUnrelatedFileOrBlockCleanup(mixed $name): void
+    {
+        $root = sys_get_temp_dir() . '/formflow-cleaner-' . bin2hex(random_bytes(6));
+        mkdir($root);
+        file_put_contents($root . '/1', 'keep');
+        file_put_contents($root . '/valid', 'delete');
+        try {
+            UploadFileCleaner::deletePayloadUploads([
+                'malformed' => ['type' => 'upload', 'stored_name' => $name],
+                'valid' => ['type' => 'upload', 'stored_name' => 'valid'],
+            ], $root);
+            self::assertFileExists($root . '/1');
+            self::assertSame('keep', file_get_contents($root . '/1'));
+            self::assertFileDoesNotExist($root . '/valid');
+        } finally {
+            foreach (glob($root . '/*') as $path) {
+                unlink($path);
+            }
+            rmdir($root);
+        }
+    }
+
+    public function testInternalSymlinkCannotDeleteAnotherUploadsTarget(): void
+    {
+        $root = sys_get_temp_dir() . '/formflow-cleaner-' . bin2hex(random_bytes(6));
+        mkdir($root);
+        file_put_contents($root . '/target', 'keep');
+        file_put_contents($root . '/valid', 'delete');
+        symlink($root . '/target', $root . '/link');
+        try {
+            UploadFileCleaner::deletePayloadUploads([
+                'linked' => ['type' => 'upload', 'stored_name' => 'link'],
+                'valid' => ['type' => 'upload', 'stored_name' => 'valid'],
+            ], $root);
+            self::assertFileExists($root . '/target');
+            self::assertSame('keep', file_get_contents($root . '/target'));
+            self::assertFalse(is_link($root . '/link'));
+            self::assertFileDoesNotExist($root . '/valid');
+        } finally {
+            foreach (glob($root . '/*') as $path) {
+                unlink($path);
+            }
+            rmdir($root);
+        }
+    }
 }

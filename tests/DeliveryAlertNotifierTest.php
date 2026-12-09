@@ -115,4 +115,41 @@ PHP;
         }
         self::assertSame("FormFlow delivery alert\n", file_get_contents($sentPath));
     }
+
+    public function testFailedRecoveryNotificationPreservesStateUntilSuccessfulRetry(): void
+    {
+        $sender = new FakeMailSender();
+        $path = $this->root . '/state.json';
+        $notifier = new DeliveryAlertNotifier($sender, $path, 3600);
+        self::assertTrue($notifier->notify($this->snapshot(false), 'owner@example.com', 100));
+        $before = file_get_contents($path);
+        $sender->shouldThrow = true;
+        try {
+            $notifier->notify($this->snapshot(true), 'owner@example.com', 101);
+            self::fail('Recovery notification failure must be surfaced.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Simulated SMTP failure.', $exception->getMessage());
+        }
+        self::assertSame($before, file_get_contents($path));
+        self::assertCount(1, $sender->sentMessages);
+        $sender->shouldThrow = false;
+        self::assertTrue($notifier->notify($this->snapshot(true), 'owner@example.com', 102));
+        self::assertCount(2, $sender->sentMessages);
+        self::assertSame('FormFlow deliveries recovered', $sender->sentMessages[1]['subject']);
+        self::assertTrue(json_decode(file_get_contents($path), true)['healthy']);
+    }
+
+    public function testRestartedNotifierUsesPersistedDeduplicationState(): void
+    {
+        $first = new FakeMailSender();
+        $path = $this->root . '/state.json';
+        self::assertTrue((new DeliveryAlertNotifier($first, $path, 60))->notify($this->snapshot(false), 'owner@example.com', 100));
+        $second = new FakeMailSender();
+        $restarted = new DeliveryAlertNotifier($second, $path, 60);
+        self::assertFalse($restarted->notify($this->snapshot(false), 'owner@example.com', 159));
+        self::assertSame([], $second->sentMessages);
+        self::assertTrue($restarted->notify($this->snapshot(false), 'owner@example.com', 160));
+        self::assertCount(1, $first->sentMessages);
+        self::assertCount(1, $second->sentMessages);
+    }
 }

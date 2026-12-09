@@ -24,14 +24,19 @@ final class UploadFileCleaner
                 continue;
             }
 
-            $name = trim((string) ($value['stored_name'] ?? $value['relative_path'] ?? ''));
+            $name = $value['stored_name'] ?? $value['relative_path'] ?? null;
+            if (!is_string($name)) {
+                continue;
+            }
+            $name = trim($name);
             if ($name === '' || $name !== basename($name)) {
                 continue;
             }
 
             $path = realpath($root . DIRECTORY_SEPARATOR . $name);
             if ($path !== false && str_starts_with($path, rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) && is_file($path)) {
-                @unlink($path);
+                // Unlink the named entry to preserve symlink targets.
+                @unlink($root . DIRECTORY_SEPARATOR . $name);
             }
         }
     }

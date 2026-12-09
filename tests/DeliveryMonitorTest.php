@@ -93,4 +93,86 @@ final class DeliveryMonitorTest extends TestCase
         self::assertSame([], $status['alerts']);
     }
 
+
+    public function testEnvironmentThresholdsControlQueueWorkerAndFailureAlerts(): void
+    {
+        $settings = ['DELIVERY_QUEUE_MAX_AGE_SECONDS' => '2', 'DELIVERY_WORKER_MAX_AGE_SECONDS' => '3', 'DELIVERY_FAILED_THRESHOLD' => '2'];
+        $previous = [];
+        foreach ($settings as $name => $value) {
+            $previous[$name] = getenv($name);
+            putenv($name . '=' . $value);
+        }
+        try {
+            $mail = new SqliteSubmissionRepository(':memory:');
+            $mail->create('contact', [], null, 'pending_mail');
+            $now = time();
+            (new \ReflectionProperty($mail, 'pdo'))->getValue($mail)->prepare('UPDATE submissions SET created_at = ?')->execute([gmdate('c', $now - 1)]);
+            $this->heartbeat('mail', ['status' => 'completed', 'last_success' => gmdate('c', $now)]);
+            $monitor = DeliveryMonitor::fromEnvironment($mail, null, $this->root);
+            self::assertTrue($monitor->snapshot($now)['healthy']);
+            self::assertSame(['mail: pending deliveries have exceeded the queue age limit.'], $monitor->snapshot($now + 1)['alerts']);
+            self::assertSame([
+                'mail: pending deliveries have exceeded the queue age limit.', 'mail: no recent successful worker run.',
+            ], $monitor->snapshot($now + 3)['alerts']);
+            $mail->create('contact', [], null, 'failed');
+            self::assertTrue($monitor->snapshot($now)['healthy']);
+            $mail->create('contact', [], null, 'failed');
+            self::assertSame(['mail: 2 failed deliveries.'], $monitor->snapshot($now)['alerts']);
+        } finally {
+            foreach ($previous as $name => $value) {
+                putenv($value === false ? $name : $name . '=' . $value);
+            }
+        }
+    }
+
+    public static function invalidThresholds(): iterable
+    {
+        yield 'unset' => [false];
+        yield 'empty' => [''];
+        yield 'zero' => ['0'];
+        yield 'negative' => ['-1'];
+        yield 'text' => ['invalid'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidThresholds')]
+    public function testInvalidEnvironmentThresholdsUseSafeDefaults(string|false $value): void
+    {
+        $previous = [];
+        foreach (['DELIVERY_QUEUE_MAX_AGE_SECONDS', 'DELIVERY_WORKER_MAX_AGE_SECONDS', 'DELIVERY_FAILED_THRESHOLD'] as $name) {
+            $previous[$name] = getenv($name);
+            putenv($value === false ? $name : $name . '=' . $value);
+        }
+        try {
+            $mail = new SqliteSubmissionRepository(':memory:');
+            $mail->create('contact', [], null, 'pending_mail');
+            $now = time();
+            (new \ReflectionProperty($mail, 'pdo'))->getValue($mail)->prepare('UPDATE submissions SET created_at = ?')->execute([gmdate('c', $now - 899)]);
+            $this->heartbeat('mail', ['status' => 'completed', 'last_success' => gmdate('c', $now)]);
+            $monitor = DeliveryMonitor::fromEnvironment($mail, null, $this->root);
+            self::assertTrue($monitor->snapshot($now)['healthy']);
+            self::assertSame(['mail: pending deliveries have exceeded the queue age limit.'], $monitor->snapshot($now + 1)['alerts']);
+            self::assertSame(['mail: pending deliveries have exceeded the queue age limit.'], $monitor->snapshot($now + 899)['alerts']);
+            self::assertSame([
+                'mail: pending deliveries have exceeded the queue age limit.', 'mail: no recent successful worker run.',
+            ], $monitor->snapshot($now + 900)['alerts']);
+            $mail->create('contact', [], null, 'failed');
+            self::assertSame(['mail: 1 failed deliveries.'], $monitor->snapshot($now)['alerts']);
+        } finally {
+            foreach ($previous as $name => $old) {
+                putenv($old === false ? $name : $name . '=' . $old);
+            }
+        }
+    }
+
+    public function testRecentRunCannotReplaceAnOldSuccessfulHeartbeat(): void
+    {
+        $mail = new SqliteSubmissionRepository(':memory:');
+        $mail->create('contact', [], null, 'pending_mail');
+        $now = time();
+        $this->heartbeat('mail', ['status' => 'completed', 'last_run' => gmdate('c', $now), 'last_success' => gmdate('c', $now - 60)]);
+        $status = (new DeliveryMonitor($mail, null, $this->root, 900, 60))->snapshot($now);
+        self::assertFalse($status['healthy']);
+        self::assertSame(60, $status['mail']['worker_age_seconds']);
+        self::assertSame(['mail: no recent successful worker run.'], $status['alerts']);
+    }
 }
