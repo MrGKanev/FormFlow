@@ -69,7 +69,7 @@ final class FormExportService
                 }
                 $entry[$config['mapping'][$field] ?? $field] = $value;
             }
-            yield $entry;
+            yield (int) $row['id'] => $entry;
         }
     }
 
@@ -79,8 +79,8 @@ final class FormExportService
         $config = ExportConfig::normalize($config);
         $entries = function () use ($formId, $config): iterable {
             $count = 0;
-            foreach ($this->entries($formId, $config) as $entry) {
-                yield $entry;
+            foreach ($this->entries($formId, $config) as $id => $entry) {
+                yield $id => $entry;
                 if (++$count >= 20) {
                     break;
                 }
@@ -91,7 +91,13 @@ final class FormExportService
             throw new RuntimeException('Cannot open export preview.');
         }
         try {
-            ExportWriter::write($handle, $entries(), $config, Clock::nowIso());
+            if ($config['mode'] === 'incremental') {
+                $delta = new IncrementalExport(':memory:');
+                $batch = $delta->prepare($entries(), hash('sha256', json_encode($config, JSON_THROW_ON_ERROR)), []);
+                ExportWriter::write($handle, $delta->entries($batch), $config, Clock::nowIso());
+            } else {
+                ExportWriter::write($handle, $entries(), $config, Clock::nowIso());
+            }
             rewind($handle);
             return (string) stream_get_contents($handle);
         } finally {
@@ -158,32 +164,50 @@ final class FormExportService
                     return ['result' => 'debouncing'];
                 }
             }
+            $previousMode = $state['mode'] ?? 'full';
+            $state['mode'] = $config['mode'];
             $state['config_hash'] = $configHash;
             $state['last_attempt'] = Clock::nowIso();
             $stage = 'local export';
             $spool = null;
             try {
                 $outputs = [['filename' => $config['filename'], 'format' => $config['format']], ...$config['destinations']];
+                if ($config['mode'] === 'incremental') {
+                    foreach ($outputs as $output) {
+                        $outputs[] = ['filename' => ExportConfig::snapshotFilename($output['filename']), 'format' => $output['format'], 'snapshot' => true];
+                    }
+                }
                 $paths = [];
                 foreach ($outputs as $output) {
                     $paths[$output['filename']] = ExportFiles::path($this->root . '/storage/exports/' . hash('sha256', $formId), $output['filename']);
                 }
-                // All formats replay one filtered snapshot, even when submissions change mid-job.
-                $spool = tmpfile();
-                if ($spool === false) {
-                    throw new RuntimeException('Cannot spool export records.');
-                }
-                foreach ($this->entries($formId, $config) as $entry) {
-                    $line = json_encode((object) $entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-                    if (fwrite($spool, $line) !== strlen($line)) {
+                $delta = null;
+                $batch = null;
+                if ($config['mode'] === 'incremental') {
+                    $delta = new IncrementalExport(ExportFiles::path(dirname($statePath), 'incremental.sqlite'));
+                    $batch = $delta->prepare($this->entries($formId, $config), $configHash, $changes, $previousMode !== 'incremental');
+                    $changes = $batch['revisions'];
+                    $state['cursor'] = $batch['cursor'];
+                    $state['snapshot_count'] = $batch['snapshot_count'];
+                } else {
+                    // All formats replay one filtered snapshot, even when submissions change mid-job.
+                    $spool = tmpfile();
+                    if ($spool === false) {
                         throw new RuntimeException('Cannot spool export records.');
+                    }
+                    foreach ($this->entries($formId, $config) as $entry) {
+                        $line = json_encode((object) $entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+                        if (fwrite($spool, $line) !== strlen($line)) {
+                            throw new RuntimeException('Cannot spool export records.');
+                        }
                     }
                 }
                 $files = [];
                 $changed = false;
                 foreach ($outputs as $output) {
                     $fileConfig = array_replace($config, $output);
-                    $file = $this->export($spool, $fileConfig, $paths[$output['filename']], $state['files'][$output['filename']] ?? []);
+                    $entries = $delta !== null ? $delta->entries($batch, !empty($output['snapshot'])) : $this->replay($spool);
+                    $file = $this->export($entries, $fileConfig, $paths[$output['filename']], $state['files'][$output['filename']] ?? []);
                     $file['output'] = 'storage/exports/' . hash('sha256', $formId) . '/' . $output['filename'];
                     $files[$output['filename']] = $file;
                     $changed = $changed || $file['changed'];
@@ -235,6 +259,12 @@ final class FormExportService
                     }
                 }
                 $state['sync_pending'] = !$sync && $targets !== [];
+                if ($delta !== null && ($sync || $targets === [])) {
+                    $delta->acknowledge($batch['cursor']);
+                }
+                if ($delta === null) {
+                    unset($state['cursor'], $state['snapshot_count']);
+                }
                 $state['revisions'] = $changes;
                 $state['failures'] = 0;
                 $state['error'] = null;
@@ -266,11 +296,11 @@ final class FormExportService
         }
     }
 
-    /** @param resource $spool
+    /** @param iterable<array<string, mixed>> $entries
      * @param array<string, mixed> $config
      * @param array<string, mixed> $previous
      * @return array<string, mixed> */
-    private function export($spool, array $config, string $output, array $previous): array
+    private function export(iterable $entries, array $config, string $output, array $previous): array
     {
         $temporary = tempnam(dirname($output), '.export-');
         if ($temporary === false) {
@@ -282,18 +312,7 @@ final class FormExportService
             throw new RuntimeException('Cannot open export file.');
         }
         try {
-            $entries = static function () use ($spool): iterable {
-                if (!rewind($spool)) {
-                    throw new RuntimeException('Cannot replay export records.');
-                }
-                while (($line = fgets($spool)) !== false) {
-                    yield json_decode($line, true, flags: JSON_THROW_ON_ERROR);
-                }
-                if (!feof($spool)) {
-                    throw new RuntimeException('Cannot read export records.');
-                }
-            };
-            $summary = ExportWriter::write($handle, $entries(), $config, Clock::nowIso());
+            $summary = ExportWriter::write($handle, $entries, $config, Clock::nowIso());
             if (!fflush($handle)) {
                 throw new RuntimeException('Cannot flush export file.');
             }
@@ -319,6 +338,21 @@ final class FormExportService
             if (is_file($temporary)) {
                 unlink($temporary);
             }
+        }
+    }
+
+    /** @param resource $spool
+     * @return iterable<array<string, mixed>> */
+    private function replay($spool): iterable
+    {
+        if (!rewind($spool)) {
+            throw new RuntimeException('Cannot replay export records.');
+        }
+        while (($line = fgets($spool)) !== false) {
+            yield json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+        }
+        if (!feof($spool)) {
+            throw new RuntimeException('Cannot read export records.');
         }
     }
 

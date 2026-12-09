@@ -42,6 +42,35 @@ final class ExportDelivery
         return true;
     }
 
+    /** @param array<string, mixed> $target */
+    public function test(array $target): string
+    {
+        $target = ExportDestinationConfig::normalize([$target])[0];
+        if ($target['type'] === 'git') {
+            (new GitExportSync($this->root))->test($target);
+            return 'Git branch is readable. Write access is checked during synchronization.';
+        }
+        if ($target['type'] === 'sftp') {
+            $this->sftpBatch($target, "pwd\n");
+            return 'SFTP authentication and host key verified. Target write access is checked during synchronization.';
+        }
+        if ($target['type'] === 's3') {
+            $headers = ['x-amz-content-sha256: ' . hash('sha256', '')];
+            if ($target['session_token_env'] !== '') {
+                $headers[] = 'x-amz-security-token: ' . $this->secret($target['session_token_env']);
+            }
+            $this->request($target['endpoint'] . '/' . rawurlencode($target['bucket']), '', $headers, [
+                CURLOPT_POST => false, CURLOPT_POSTFIELDS => null, CURLOPT_CUSTOMREQUEST => 'HEAD', CURLOPT_NOBODY => true,
+                CURLOPT_USERPWD => $this->secret($target['access_key_env']) . ':' . $this->secret($target['secret_key_env']),
+                CURLOPT_AWS_SIGV4 => 'aws:amz:' . $target['region'] . ':s3',
+            ]);
+            return 'S3 bucket is readable. Object write access is checked during synchronization.';
+        }
+        $this->cloudflareRequest('https://api.cloudflare.com/client/v4/accounts/' . $target['account_id'] . '/pages/projects/' . $target['project'],
+            $this->secret($target['token_env']), '', [CURLOPT_POST => false, CURLOPT_POSTFIELDS => null, CURLOPT_CUSTOMREQUEST => 'GET']);
+        return 'Cloudflare Pages project is readable. Deployment access is checked during synchronization.';
+    }
+
     private function secret(string $name): string
     {
         $value = getenv($name) ?: '';
@@ -114,11 +143,6 @@ final class ExportDelivery
      * @param array<string, string> $files */
     private function sftp(array $target, array $files): void
     {
-        $key = $this->secret($target['private_key_env']);
-        $knownHosts = $this->secret($target['known_hosts_env']);
-        if (!is_file($key) || !is_file($knownHosts) || !is_readable($key) || !is_readable($knownHosts)) {
-            throw new RuntimeException('SFTP key or known_hosts file is unavailable.');
-        }
         $quote = static fn (string $value): string => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
         $batch = '';
         foreach ($files as $filename => $path) {
@@ -134,6 +158,18 @@ final class ExportDelivery
             $temporary = $remote . '.formflow-' . bin2hex(random_bytes(6));
             $batch .= 'put ' . $quote($path) . ' ' . $quote($temporary) . "\nchmod 644 " . $quote($temporary) . "\nrename " . $quote($temporary) . ' ' . $quote($remote) . "\n";
         }
+        $this->sftpBatch($target, $batch);
+    }
+
+    /** @param array<string, mixed> $target */
+    private function sftpBatch(array $target, string $batch): void
+    {
+        $key = $this->secret($target['private_key_env']);
+        $knownHosts = $this->secret($target['known_hosts_env']);
+        if (!is_file($key) || !is_file($knownHosts) || !is_readable($key) || !is_readable($knownHosts)) {
+            throw new RuntimeException('SFTP key or known_hosts file is unavailable.');
+        }
+        $quote = static fn (string $value): string => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
         $runtime = $this->root . '/storage/runtime';
         ExportFiles::directory($runtime);
         $batchFile = tempnam($runtime, 'sftp-');
@@ -163,14 +199,13 @@ final class ExportDelivery
         $manifest = [];
         $assets = [];
         foreach ($files as $filename => $path) {
-            // shortcut: cap Pages assets at 8 MiB to bound base64 memory, stream uploads before raising this limit.
             $size = filesize($path);
             $contentHash = hash_file('sha256', $path);
             if ($size === false || $contentHash === false) {
                 throw new RuntimeException('Cannot inspect Cloudflare export.');
             }
-            if ($size > 8 * 1024 * 1024) {
-                throw new RuntimeException('Cloudflare export exceeds the 8 MiB asset limit.');
+            if ($size > 25 * 1024 * 1024) {
+                throw new RuntimeException('Cloudflare export exceeds the Cloudflare Pages 25 MiB asset limit.');
             }
             $hash = substr(hash('sha256', $contentHash . '.' . pathinfo($filename, PATHINFO_EXTENSION)), 0, 32);
             $manifest['/' . ($target['directory'] === '' ? '' : $target['directory'] . '/') . $filename] = $hash;
@@ -187,16 +222,49 @@ final class ExportDelivery
         }
         foreach ($assets as $hash => $asset) {
             if (in_array($hash, $missing, true)) {
-                $content = file_get_contents($asset['path']);
-                if ($content === false) {
-                    throw new RuntimeException('Cannot open Cloudflare export.');
-                }
-                $body = json_encode([['key' => $hash, 'value' => base64_encode($content), 'base64' => true, 'metadata' => ['contentType' => $this->mime($asset['filename'])]]], JSON_THROW_ON_ERROR);
-                $this->cloudflareRequest($base . '/pages/assets/upload', $uploadToken, $body);
+                $this->cloudflareUpload($base . '/pages/assets/upload', $uploadToken, $hash, $asset['path'], $this->mime($asset['filename']));
             }
         }
         $this->cloudflareRequest($base . '/pages/assets/upsert-hashes', $uploadToken, json_encode(['hashes' => $hashes], JSON_THROW_ON_ERROR));
         $this->cloudflareRequest($base . $project . '/deployments', $token, '', [CURLOPT_POSTFIELDS => ['manifest' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 'branch' => $target['branch'], '_headers' => new \CURLStringFile("/*\n  Access-Control-Allow-Origin: *\n  X-Content-Type-Options: nosniff\n", '_headers', 'text/plain')]]);
+    }
+
+    private function cloudflareUpload(string $url, string $token, string $hash, string $path, string $mime): void
+    {
+        $body = tmpfile();
+        $source = fopen($path, 'rb');
+        if ($body === false || $source === false) {
+            if (is_resource($body)) { fclose($body); }
+            if (is_resource($source)) { fclose($source); }
+            throw new RuntimeException('Cannot open Cloudflare upload stream.');
+        }
+        try {
+            $prefix = '[{"key":' . json_encode($hash, JSON_THROW_ON_ERROR) . ',"value":"';
+            if (fwrite($body, $prefix) !== strlen($prefix)) {
+                throw new RuntimeException('Cannot write Cloudflare upload stream.');
+            }
+            $filter = stream_filter_append($body, 'convert.base64-encode', STREAM_FILTER_WRITE);
+            if ($filter === false) {
+                throw new RuntimeException('Cannot encode Cloudflare upload.');
+            }
+            $copied = stream_copy_to_stream($source, $body);
+            if (!stream_filter_remove($filter) || $copied !== filesize($path)) {
+                throw new RuntimeException('Cannot stream Cloudflare asset.');
+            }
+            $suffix = '","base64":true,"metadata":{"contentType":' . json_encode($mime, JSON_THROW_ON_ERROR) . '}}]';
+            if (fwrite($body, $suffix) !== strlen($suffix) || !fflush($body)) {
+                throw new RuntimeException('Cannot finish Cloudflare upload stream.');
+            }
+            $size = ftell($body);
+            if ($size === false || !rewind($body)) {
+                throw new RuntimeException('Cannot rewind Cloudflare upload stream.');
+            }
+            $this->cloudflareRequest($url, $token, '', [CURLOPT_POST => false, CURLOPT_POSTFIELDS => null, CURLOPT_CUSTOMREQUEST => 'POST',
+                CURLOPT_UPLOAD => true, CURLOPT_INFILE => $body, CURLOPT_INFILESIZE => $size]);
+        } finally {
+            fclose($source);
+            fclose($body);
+        }
     }
 
     /** @param array<int, mixed> $options

@@ -18,6 +18,9 @@ final class ExportWriter
         $pretty = $config['pretty'];
         $metadata = $config['metadata'];
         $columns = array_map(static fn (string $field): string => $config['mapping'][$field] ?? $field, $config['fields']);
+        if (($config['mode'] ?? 'full') === 'incremental') {
+            $columns = ['_operation', '_id', '_cursor', '_base_cursor', ...$columns];
+        }
         $hash = hash_init('sha256');
         // Timestamp is deliberately absent: it must never trigger a deployment by itself.
         hash_update($hash, json_encode([$format, $columns, $pretty, $metadata, $config['timestamp']], JSON_THROW_ON_ERROR));

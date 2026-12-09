@@ -104,7 +104,8 @@ final class ExportDeliveryTest extends TestCase
                 $hashes = json_decode($body, true)['hashes'];
                 $result = $hashes;
             } elseif (str_ends_with($url, '/upload')) {
-                $asset = json_decode($body, true)[0];
+                rewind($options[CURLOPT_INFILE]);
+                $asset = json_decode((string) stream_get_contents($options[CURLOPT_INFILE]), true)[0];
                 self::assertSame('{"name":"Public"}', base64_decode($asset['value']));
                 self::assertSame($hashes[0], $asset['key']);
             } elseif (str_ends_with($url, '/deployments')) {

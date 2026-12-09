@@ -36,6 +36,10 @@ final class ExportConfig
             }
             return trim($value);
         };
+        $mode = $text('mode', 'full');
+        if (!in_array($mode, ['full', 'incremental'], true)) {
+            throw new InvalidArgumentException('Export mode must be full or incremental.');
+        }
         $format = $text('format', 'json');
         $filename = $text('filename', 'entries.' . $format);
         self::assertOutput($filename, $format);
@@ -86,6 +90,17 @@ final class ExportConfig
             }
             $outputs[] = $destination['filename'];
             $normalizedDestinations[] = ['filename' => $destination['filename'], 'format' => $destination['format']];
+        }
+        if ($mode === 'incremental') {
+            $snapshots = array_map(self::snapshotFilename(...), $outputs);
+            foreach ($snapshots as $snapshot) {
+                self::assertOutput($snapshot, pathinfo($snapshot, PATHINFO_EXTENSION));
+                foreach ($outputs as $existing) {
+                    if ($snapshot === $existing || str_starts_with($snapshot, $existing . '/') || str_starts_with($existing, $snapshot . '/')) {
+                        throw new InvalidArgumentException('Incremental recovery snapshot paths must not overlap configured files.');
+                    }
+                }
+            }
         }
         $approval = $text('approval', 'approved');
         $sortBy = $text('sort_by', 'id');
@@ -166,6 +181,7 @@ final class ExportConfig
             'fields' => array_values(array_unique($fields)),
             'filename' => $filename,
             'format' => $format,
+            'mode' => $mode,
             'mapping' => $mapping,
             'filters' => $normalizedFilters,
             'destinations' => $normalizedDestinations,
@@ -193,6 +209,12 @@ final class ExportConfig
             'username' => $username,
             'commit_message' => $commitMessage,
         ];
+    }
+
+    public static function snapshotFilename(string $filename): string
+    {
+        $extension = pathinfo($filename, PATHINFO_EXTENSION);
+        return substr($filename, 0, -strlen($extension) - 1) . '.snapshot.' . $extension;
     }
 
     private static function assertOutput(string $filename, string $format): void

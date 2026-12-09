@@ -25,6 +25,10 @@ $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, 
         <label><span>Format</span><select name="export[format]">
             <?php foreach (['json', 'csv', 'xml', 'jsonl'] as $format): ?><option value="<?= $format ?>"<?= $config['format'] === $format ? ' selected' : '' ?>><?= strtoupper($format) ?></option><?php endforeach; ?>
         </select></label>
+        <label><span>Export mode</span><select name="export[mode]">
+            <option value="full"<?= $config['mode'] === 'full' ? ' selected' : '' ?>>Full snapshot</option>
+            <option value="incremental"<?= $config['mode'] === 'incremental' ? ' selected' : '' ?>>Incremental (changes + recovery snapshot)</option>
+        </select></label>
         <label><span>Publication approval</span><select name="export[approval]">
             <option value="approved"<?= $config['approval'] === 'approved' ? ' selected' : '' ?>>Approved only</option>
             <option value="all"<?= $config['approval'] === 'all' ? ' selected' : '' ?>>All submissions (including pending and rejected, excluding blocked spam)</option>
