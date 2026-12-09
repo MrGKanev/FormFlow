@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace formflow\Tests\Admin;
 
 use formflow\Admin\AdminController;
+use formflow\Admin\AdminSettingsService;
 use formflow\Admin\AdminSubmissionController;
 use formflow\AdminAuth;
 use formflow\AdminIpWhitelist;
 use formflow\AdminUserRepositoryInterface;
 use formflow\AuditLogRepositoryInterface;
 use formflow\FormApiKeyRepositoryInterface;
+use formflow\FormConfigRepositoryInterface;
 use formflow\MailSenderInterface;
 use formflow\SqliteAdminUserRepository;
 use formflow\SqliteAdminWhitelistRepository;
@@ -56,7 +58,7 @@ final class AdminControllerTest extends TestCase
         ?SqliteAdminWhitelistRepository $whitelistRepository = null,
         ?FormApiKeyRepositoryInterface $apiKeys = null,
         ?array $forms = null,
-        ?SqliteFormRepository $formRepository = null,
+        ?FormConfigRepositoryInterface $formRepository = null,
         bool $devLoginEnabled = false,
         ?string $envPath = null,
         ?string $adminConfigPath = null,
@@ -1349,7 +1351,7 @@ final class AdminControllerTest extends TestCase
         ];
         // Malformed credentials keep HTTP and SFTP connection failures local.
         putenv('FORMFLOW_EXPORT_CONNECTION_TEST=' . $secret . "\n");
-        putenv('FORMFLOW_GIT_TOKEN_CONNECTION_TEST=' . $secret . "\n");
+        putenv('FORMFLOW_GIT_TOKEN_CONNECTION_TEST');
         try {
             foreach ($targets as $target) {
                 $_SESSION = [];
@@ -1907,6 +1909,113 @@ final class AdminControllerTest extends TestCase
             $this->assertStringNotContainsString('changed.example.com', (string) file_get_contents($files['env']));
         } finally {
             $_POST = [];
+            $this->removeSettingsFiles($files);
+        }
+    }
+
+    public function testConfigImportRestoresSettingsAfterRepositoryWriteFailure(): void
+    {
+        $this->assertConfigImportRollsBackAfterWrite(1);
+    }
+
+    public function testConfigImportRollsBackEarlierFormWhenLaterWriteFails(): void
+    {
+        $this->assertConfigImportRollsBackAfterWrite(2);
+    }
+
+    private function assertConfigImportRollsBackAfterWrite(int $failAt): void
+    {
+        $files = $this->settingsFiles();
+        file_put_contents($files['security'], "<?php return ['blocked_ips' => ['203.0.113.5'], 'trusted_proxies' => ['198.51.100.10']];\n");
+        $settings = new AdminSettingsService(['203.0.113.10'], $files['env'], $files['admin'], $files['security']);
+        $beforeSettings = $settings->currentSettings();
+        $beforeSecurity = $settings->securityFromConfig(require $files['security']);
+        $stored = new SqliteFormRepository(':memory:');
+        $stored->create('contact', ['recipient' => 'original@example.com']);
+        $beforeForms = $stored->all();
+        $repository = $this->createStub(FormConfigRepositoryInterface::class);
+        $repository->method('all')->willReturnCallback($stored->all(...));
+        $repository->method('delete')->willReturnCallback($stored->delete(...));
+        $updates = 0;
+        $observed = null;
+        $repository->method('update')->willReturnCallback(static function (string $id, array $config) use ($stored, $settings, $files, $failAt, &$updates, &$observed): void {
+            $stored->update($id, $config);
+            if (++$updates === $failAt) {
+                $observed = [$settings->currentSettings()['app_url'], require $files['security'], $stored->all()];
+                throw new \RuntimeException('Injected repository write failure');
+            }
+        });
+        try {
+            $controller = $this->makeController(formRepository: $repository, envPath: $files['env'], adminConfigPath: $files['admin'], securityConfigPath: $files['security']);
+            $this->login($controller);
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['csrf_token' => $this->csrfToken(), 'config_json' => json_encode([
+                'settings' => ['app_url' => 'https://changed.example.com'],
+                'security' => ['blocked_ips' => ['198.51.100.5']],
+                'forms' => ['contact' => ['recipient' => 'changed@example.com'], 'support' => ['recipient' => 'support@example.com']],
+            ], JSON_THROW_ON_ERROR)];
+            $response = $controller->handle('admin/config/import');
+            self::assertSame(422, $response['status']);
+            self::assertStringContainsString('rolled back', $response['body']);
+            self::assertNotNull($observed);
+            self::assertSame('https://changed.example.com', $observed[0]);
+            self::assertSame(['198.51.100.5'], $observed[1]['blocked_ips']);
+            self::assertSame('changed@example.com', $observed[2]['contact']['recipient']);
+            self::assertCount($failAt, $observed[2]);
+            self::assertSame($beforeSettings, $settings->currentSettings());
+            self::assertSame($beforeSecurity, $settings->securityFromConfig(require $files['security']));
+            self::assertSame($beforeForms, $stored->all());
+        } finally {
+            $this->removeSettingsFiles($files);
+        }
+    }
+
+    public function testRecoveryTokenCannotBeReusedAfterSuccessfulPasswordReset(): void
+    {
+        $files = $this->settingsFiles();
+        file_put_contents($files['env'], "RECOVERY_TOKEN_HASH='" . password_hash('one-use-token', PASSWORD_DEFAULT) . "'\n", FILE_APPEND);
+        try {
+            $controller = $this->makeController(envPath: $files['env'], adminConfigPath: $files['admin'], securityConfigPath: $files['security']);
+            $controller->handle('admin/login');
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['token' => 'one-use-token', 'password' => 'first-password', 'csrf_token' => $this->csrfToken()];
+            self::assertSame(302, $controller->handle('admin/recovery')['status']);
+            $afterReset = file_get_contents($files['env']);
+            self::assertArrayNotHasKey('recovery_token', $_SESSION);
+            $controller = $this->makeController(envPath: $files['env'], adminConfigPath: $files['admin'], securityConfigPath: $files['security']);
+            $_POST['password'] = 'second-password';
+            self::assertSame(403, $controller->handle('admin/recovery')['status']);
+            self::assertSame($afterReset, file_get_contents($files['env']));
+            preg_match("/ADMIN_PASSWORD_HASH='([^']+)'/", $afterReset, $matches);
+            self::assertTrue(password_verify('first-password', $matches[1]));
+            self::assertFalse(password_verify('second-password', $matches[1]));
+        } finally {
+            $this->removeSettingsFiles($files);
+        }
+    }
+
+    public function testRecoveryCsrfFailurePreservesPasswordAndTokenForValidRetry(): void
+    {
+        $files = $this->settingsFiles();
+        file_put_contents($files['env'], "RECOVERY_TOKEN_HASH='" . password_hash('recovery-token', PASSWORD_DEFAULT) . "'\n", FILE_APPEND);
+        $before = file_get_contents($files['env']);
+        try {
+            $controller = $this->makeController(envPath: $files['env'], adminConfigPath: $files['admin'], securityConfigPath: $files['security']);
+            $_GET = ['token' => 'recovery-token'];
+            self::assertSame(302, $controller->handle('admin/recovery')['status']);
+            $_GET = [];
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['password' => 'new-password', 'csrf_token' => 'forged'];
+            self::assertSame(419, $controller->handle('admin/recovery')['status']);
+            self::assertSame($before, file_get_contents($files['env']));
+            self::assertSame('recovery-token', $_SESSION['recovery_token']);
+            $_POST['csrf_token'] = $this->csrfToken();
+            self::assertSame(302, $controller->handle('admin/recovery')['status']);
+            preg_match("/ADMIN_PASSWORD_HASH='([^']+)'/", file_get_contents($files['env']), $matches);
+            self::assertTrue(password_verify('new-password', $matches[1]));
+            self::assertStringContainsString("RECOVERY_TOKEN_HASH=''", file_get_contents($files['env']));
+        } finally {
+            $_GET = [];
             $this->removeSettingsFiles($files);
         }
     }

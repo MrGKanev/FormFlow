@@ -337,7 +337,11 @@ final class AdminSettingsService
         return [
             'blocked_ips' => $this->validatedIpEntries(implode(PHP_EOL, $this->stringList($config['blocked_ips'] ?? []))),
             'trusted_proxies' => $this->validatedIpEntries(implode(PHP_EOL, $this->stringList($config['trusted_proxies'] ?? []))),
-            'trusted_ip_headers' => $this->validatedTrustedHeaders(implode(PHP_EOL, $this->stringList($config['trusted_ip_headers'] ?? []))),
+            'trusted_ip_headers' => $this->validatedTrustedHeaders(implode(PHP_EOL, $this->stringList($config['trusted_ip_headers'] ?? [
+                'HTTP_CF_CONNECTING_IP',
+                'HTTP_X_FORWARDED_FOR',
+                'HTTP_X_REAL_IP',
+            ]))),
         ];
     }
 

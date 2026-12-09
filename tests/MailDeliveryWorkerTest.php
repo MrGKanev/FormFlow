@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace formflow\Tests;
 
+use formflow\AutoReplySenderInterface;
 use formflow\MailDeliveryWorker;
+use formflow\MailRetryRepositoryInterface;
+use formflow\MailSenderInterface;
 use formflow\SqliteSubmissionRepository;
 use formflow\Tests\Fakes\FakeMailSender;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 final class MailDeliveryWorkerTest extends TestCase
 {
@@ -210,5 +214,47 @@ final class MailDeliveryWorkerTest extends TestCase
 
         $this->assertCount(1, $mail->autoReplies);
         $this->assertSame('Hi Ada', $mail->autoReplies[0]['subject']);
+    }
+
+    public function testSuccessfulSmtpIsNotMarkedFailedWhenMarkSentThrows(): void
+    {
+        $row = ['id' => 1, 'form_id' => 'contact', 'status' => 'pending_mail', 'payload' => '{"name":"Ada"}', 'mail_attempts' => 1];
+        $repository = $this->createMock(MailRetryRepositoryInterface::class);
+        $repository->method('findDueMail')->willReturn([$row]);
+        $repository->expects($this->once())->method('claimMail')->with(1, 'pending_mail', 5, false)->willReturn($row);
+        $mail = new FakeMailSender();
+        $repository->expects($this->once())->method('markSent')->with(1)->willReturnCallback(static function () use ($mail): never {
+            self::assertCount(1, $mail->sentMessages);
+            throw new RuntimeException('Database unavailable');
+        });
+        $repository->expects($this->never())->method('markMailFailed');
+        $worker = new MailDeliveryWorker(['contact' => ['recipient' => 'owner@example.com']], $mail, $repository);
+        try {
+            $worker->process();
+            self::fail('Bookkeeping failure must be surfaced.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('Database unavailable', $exception->getMessage());
+            self::assertCount(1, $mail->sentMessages);
+        }
+    }
+
+    public function testFailedAutoReplyKeepsMainMailSentAndContinuesQueue(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $first = $repository->create('contact', ['email' => 'first@example.com'], null, 'pending_mail');
+        $second = $repository->create('contact', ['email' => 'second@example.com'], null, 'pending_mail');
+        $mail = $this->createMockForIntersectionOfInterfaces([MailSenderInterface::class, AutoReplySenderInterface::class]);
+        $mail->expects($this->exactly(2))->method('send')->with('owner@example.com', 'Contact', $this->isArray());
+        $mail->expects($this->exactly(2))->method('sendAutoReply')->willThrowException(new RuntimeException('Auto reply failed'));
+        $worker = new MailDeliveryWorker(['contact' => [
+            'recipient' => 'owner@example.com', 'subject' => 'Contact', 'auto_reply' => ['enabled' => true],
+        ]], $mail, $repository);
+        self::assertSame(['attempted' => 2, 'sent' => 2, 'failed' => 0, 'pending' => 0, 'skipped' => 0], $worker->process());
+        foreach ([$first, $second] as $id) {
+            self::assertSame('sent', $repository->find($id)['status']);
+            self::assertSame(1, $repository->find($id)['mail_attempts']);
+        }
+        self::assertSame([], $repository->findDueMail());
+        self::assertSame(0, $worker->process()['attempted']);
     }
 }

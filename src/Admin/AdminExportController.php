@@ -7,9 +7,9 @@ namespace formflow\Admin;
 use formflow\AdminAuth;
 use formflow\AuditLogRepositoryInterface;
 use formflow\ExportConfig;
+use formflow\ExportDelivery;
 use formflow\FormConfigRepositoryInterface;
 use formflow\FormExportService;
-use formflow\GitExportSync;
 use formflow\SubmissionApprovalRepositoryInterface;
 use formflow\SubmissionRepositoryInterface;
 use InvalidArgumentException;
@@ -25,7 +25,8 @@ final class AdminExportController
         private readonly string $root,
         private readonly ?AuditLogRepositoryInterface $auditLog,
         private readonly AdminAuth $auth,
-        private readonly AdminViewRenderer $renderer
+        private readonly AdminViewRenderer $renderer,
+        private readonly ?ExportDelivery $delivery = null
     ) {
     }
 
@@ -89,8 +90,19 @@ final class AdminExportController
                 } elseif ($action === 'preview') {
                     $preview = $service->preview($formId, $config);
                 } elseif ($action === 'test') {
-                    (new GitExportSync($this->root))->test($config);
-                    $message = 'Repository and branch are readable. Write access is checked during synchronization.';
+                    $targets = $config['deliveries'];
+                    if ($config['repository'] !== '') {
+                        array_unshift($targets, ['type' => 'git'] + array_intersect_key($config, array_flip(['repository', 'branch', 'target_directory', 'username', 'token_env', 'commit_message'])));
+                    }
+                    if ($targets === []) {
+                        throw new InvalidArgumentException('Configure a repository or delivery destination before testing connections.');
+                    }
+                    $delivery = $this->delivery ?? new ExportDelivery($this->root);
+                    $messages = [];
+                    foreach ($targets as $target) {
+                        $messages[] = $delivery->test($target);
+                    }
+                    $message = implode(' ', $messages);
                 } elseif ($action === 'export' || $action === 'sync') {
                     $result = $service->run($formId, $config, $action === 'sync');
                     $message = 'Result: ' . $result['result'] . '.';

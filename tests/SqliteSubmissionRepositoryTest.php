@@ -364,4 +364,63 @@ final class SqliteSubmissionRepositoryTest extends TestCase
         $this->assertSame(1, $analytics['summary']['total']);
         $this->assertSame('support', $analytics['forms'][0]['form_id']);
     }
+
+    public function testRetentionDeletesEveryBatchAndPreservesFreshRecordsAndUploads(): void
+    {
+        $root = sys_get_temp_dir() . '/formflow-retention-' . bin2hex(random_bytes(6));
+        mkdir($root);
+        $repository = new SqliteSubmissionRepository(':memory:', $root);
+        $pdo = (new \ReflectionProperty($repository, 'pdo'))->getValue($repository);
+        $oldIds = [];
+        try {
+            for ($i = 0; $i < 101; $i++) {
+                file_put_contents($root . '/old-' . $i, 'old');
+                $oldIds[] = $repository->create('contact', ['file' => ['type' => 'upload', 'stored_name' => 'old-' . $i]], null);
+            }
+            $pdo->exec("UPDATE submissions SET created_at = '2000-01-01T00:00:00+00:00'");
+            file_put_contents($root . '/fresh', 'keep');
+            $fresh = $repository->create('contact', ['file' => ['type' => 'upload', 'stored_name' => 'fresh']], null);
+            self::assertSame(101, $repository->deleteOlderThan(180));
+            self::assertSame(1, $repository->count(null, null));
+            self::assertSame($fresh, $repository->find($fresh)['id']);
+            foreach ($oldIds as $id) {
+                self::assertNull($repository->find($id));
+            }
+            self::assertSame([$root . '/fresh'], glob($root . '/*'));
+            self::assertSame('keep', file_get_contents($root . '/fresh'));
+            self::assertSame(0, $repository->deleteOlderThan(180));
+        } finally {
+            foreach (glob($root . '/*') as $path) {
+                unlink($path);
+            }
+            rmdir($root);
+        }
+    }
+
+    public function testBulkDeletionRemovesOnlySelectedRecordsAndTheirUploads(): void
+    {
+        $root = sys_get_temp_dir() . '/formflow-bulk-delete-' . bin2hex(random_bytes(6));
+        mkdir($root);
+        $repository = new SqliteSubmissionRepository(':memory:', $root);
+        $ids = [];
+        try {
+            foreach (['first', 'keep', 'last'] as $name) {
+                file_put_contents($root . '/' . $name, $name);
+                $ids[] = $repository->create('contact', ['file' => ['type' => 'upload', 'stored_name' => $name]], null);
+            }
+            $repository->deleteMany([$ids[0], $ids[2], $ids[0], 0, -1, 999]);
+            self::assertNull($repository->find($ids[0]));
+            self::assertNull($repository->find($ids[2]));
+            self::assertSame($ids[1], $repository->find($ids[1])['id']);
+            self::assertSame(1, $repository->count(null, null));
+            self::assertFileDoesNotExist($root . '/first');
+            self::assertFileDoesNotExist($root . '/last');
+            self::assertSame('keep', file_get_contents($root . '/keep'));
+        } finally {
+            foreach (glob($root . '/*') as $path) {
+                unlink($path);
+            }
+            rmdir($root);
+        }
+    }
 }
