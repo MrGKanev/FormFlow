@@ -32,7 +32,9 @@ Docker: `docker compose up -d --build` (see [Setup](docs/setup.md)).
 | Doc | Contents |
 |---|---|
 | [Setup](docs/setup.md) | Install, Docker, admin access, per-form and global configuration |
-| [Operations](docs/operations.md) | Queues, workers, monitoring, backup, retention/GDPR, analytics API |
+| [Architecture](docs/architecture.md) | Request, validation, storage, mail queue and export flow (Mermaid diagram) |
+| [Database](docs/database.md) | Tables, indexes, FTS5 search index and migrations |
+| [Operations](docs/operations.md) | Queues, workers, monitoring, backup/restore, export destinations, symlink rule, troubleshooting, retention/GDPR, analytics API |
 | [Exports](docs/exports.md) | Public exports, Git sync, S3/SFTP/Cloudflare, scheduling, incremental mode |
 | [Development](docs/development.md) | Tests, static analysis, releases |
 
