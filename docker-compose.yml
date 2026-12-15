@@ -14,7 +14,8 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "php -r 'exit(str_contains((string) @file_get_contents(\"http://127.0.0.1/health?format=json\"), \"\\\"status\\\":\\\"ok\\\"\") ? 0 : 1);'"]
+      # /health may be switched off in the admin settings; then it answers 404, which still proves the app is serving.
+      test: ["CMD-SHELL", "php -r '$$b = (string) @file_get_contents(\"http://127.0.0.1/health?format=json\", false, stream_context_create([\"http\" => [\"ignore_errors\" => true]])); exit(str_contains($$b, \"\\\"status\\\":\\\"ok\\\"\") || str_contains((string) ($$http_response_header[0] ?? \"\"), \" 404 \") ? 0 : 1);'"]
       interval: 30s
       timeout: 5s
       retries: 3

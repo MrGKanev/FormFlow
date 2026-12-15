@@ -29,4 +29,28 @@ final class AdminSettingsServiceTest extends TestCase
             rmdir($directory);
         }
     }
+
+    public function testHealthSettingsDefaultToEnabledWithEverySection(): void
+    {
+        $service = new AdminSettingsService([], null);
+        $input = $service->currentSettings();
+
+        self::assertSame('1', $input['health_enabled']);
+        self::assertSame(['database', 'mail_queue', 'webhook_queue', 'backup'], $input['health_sections']);
+    }
+
+    public function testHealthSettingsAreValidatedAndStoredInEnv(): void
+    {
+        $service = new AdminSettingsService([], null);
+        $base = $service->currentSettings() + ['ip_hash_secret' => str_repeat('a', 16), 'admin_username' => 'admin'];
+        $base['ip_hash_secret'] = str_repeat('a', 16);
+
+        $env = $service->settingsFromInput(['health_enabled' => '0', 'health_sections' => ['', 'backup', 'bogus', 'database', 'backup']] + $base)['env'];
+        self::assertSame('0', $env['HEALTH_ENABLED']);
+        self::assertSame('database,backup', $env['HEALTH_SECTIONS']);
+
+        $env = $service->settingsFromInput(['health_enabled' => '1', 'health_sections' => ['']] + $base)['env'];
+        self::assertSame('1', $env['HEALTH_ENABLED']);
+        self::assertSame('', $env['HEALTH_SECTIONS']);
+    }
 }

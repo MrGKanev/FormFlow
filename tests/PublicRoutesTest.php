@@ -261,4 +261,31 @@ PHP;
             rmdir($root);
         }
     }
+
+    public function testHealthRouteIsNotFoundWhenDisabledInSettings(): void
+    {
+        file_put_contents($this->root . '/.env', "APP_ENV='test'\n");
+
+        foreach ([['HTTP_ACCEPT' => 'application/json'], []] as $server) {
+            [$exit, $output, $error] = $this->request('/health', $server, [], $this->root, ['HEALTH_ENABLED' => '0'], true);
+
+            self::assertSame(0, $exit, $error);
+            self::assertSame(404, json_decode($output, true, 512, JSON_THROW_ON_ERROR)['status']);
+        }
+    }
+
+    public function testHealthRouteHonoursConfiguredSections(): void
+    {
+        file_put_contents($this->root . '/.env', "APP_ENV='test'\n");
+        new SqliteSubmissionRepository($this->root . '/storage/submissions.sqlite');
+        $environment = ['DATABASE_PATH' => 'storage/submissions.sqlite', 'HEALTH_SECTIONS' => 'database'];
+
+        [, $output] = $this->request('/health', ['HTTP_ACCEPT' => 'application/json'], [], $this->root, $environment, true);
+
+        $body = json_decode($output, true, 512, JSON_THROW_ON_ERROR)['body'];
+        self::assertSame(['status', 'service', 'time', 'database'], array_keys($body));
+
+        [, $output] = $this->request('/health', ['HTTP_ACCEPT' => 'application/json'], [], $this->root, array_merge($environment, ['HEALTH_SECTIONS' => '']), true);
+        self::assertSame(['status', 'service', 'time'], array_keys(json_decode($output, true, 512, JSON_THROW_ON_ERROR)['body']));
+    }
 }

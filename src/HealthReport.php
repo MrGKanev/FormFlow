@@ -13,10 +13,14 @@ use Throwable;
  */
 final class HealthReport
 {
+    /** Optional sections an operator may switch off. `status`, `service` and `time` are always present. */
+    public const SECTIONS = ['database', 'mail_queue', 'webhook_queue', 'backup'];
+
     /**
+     * @param list<string>|null $sections Sections to include; null means all of them.
      * @return array{healthy: bool, body: array<string, mixed>}
      */
-    public static function collect(string $databasePath, string $root, ?int $now = null): array
+    public static function collect(string $databasePath, string $root, ?int $now = null, ?array $sections = null): array
     {
         $now ??= Clock::nowTimestamp();
         /** @var array<string, mixed> $body */
@@ -44,6 +48,13 @@ final class HealthReport
         }
 
         $body['backup'] = self::backup($root);
+
+        // Hiding a section never hides the failure: status and the HTTP code above still reflect it.
+        foreach (self::SECTIONS as $section) {
+            if ($sections !== null && !in_array($section, $sections, true)) {
+                unset($body[$section]);
+            }
+        }
 
         return ['healthy' => $healthy, 'body' => $body];
     }

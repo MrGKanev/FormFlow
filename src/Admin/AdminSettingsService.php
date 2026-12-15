@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace formflow\Admin;
 
+use formflow\HealthReport;
 use InvalidArgumentException;
 
 final class AdminSettingsService
@@ -52,6 +53,8 @@ final class AdminSettingsService
             'database_path' => $env['DATABASE_PATH'] ?? (getenv('DATABASE_PATH') ?: 'storage/submissions.sqlite'),
             'ip_hash_secret' => $env['IP_HASH_SECRET'] ?? (getenv('IP_HASH_SECRET') ?: ''),
             'retention_days' => $env['RETENTION_DAYS'] ?? (getenv('RETENTION_DAYS') ?: '180'),
+            'health_enabled' => ($env['HEALTH_ENABLED'] ?? (getenv('HEALTH_ENABLED') === false ? '1' : (string) getenv('HEALTH_ENABLED'))) === '0' ? '0' : '1',
+            'health_sections' => $this->healthSections($env['HEALTH_SECTIONS'] ?? (getenv('HEALTH_SECTIONS') === false ? null : (string) getenv('HEALTH_SECTIONS'))),
             'admin_totp_secret' => $env['ADMIN_TOTP_SECRET'] ?? (getenv('ADMIN_TOTP_SECRET') ?: ''),
             'recovery_token_hash' => $env['RECOVERY_TOKEN_HASH'] ?? (getenv('RECOVERY_TOKEN_HASH') ?: ''),
             'recovery_token_expires_at' => $env['RECOVERY_TOKEN_EXPIRES_AT'] ?? (getenv('RECOVERY_TOKEN_EXPIRES_AT') ?: ''),
@@ -175,6 +178,7 @@ final class AdminSettingsService
         }
 
         $retentionDays = max(1, (int) ($input['retention_days'] ?? 180));
+        $healthSections = $this->healthSections($input['health_sections'] ?? null);
         $adminUsername = trim((string) ($input['admin_username'] ?? ''));
 
         if ($adminUsername === '') {
@@ -217,6 +221,8 @@ final class AdminSettingsService
                 'DATABASE_PATH' => $databasePath,
                 'IP_HASH_SECRET' => $ipHashSecret,
                 'RETENTION_DAYS' => (string) $retentionDays,
+                'HEALTH_ENABLED' => (string) ($input['health_enabled'] ?? '1') === '0' ? '0' : '1',
+                'HEALTH_SECTIONS' => implode(',', $healthSections),
                 'ADMIN_TOTP_SECRET' => trim((string) ($input['admin_totp_secret'] ?? '')),
                 'ADMIN_USERNAME' => $adminUsername,
             ],
@@ -229,6 +235,21 @@ final class AdminSettingsService
             'trusted_proxies' => $this->validatedIpEntries((string) ($input['trusted_proxies'] ?? '')),
             'trusted_ip_headers' => $this->validatedTrustedHeaders((string) ($input['trusted_ip_headers'] ?? '')),
         ];
+    }
+
+    /**
+     * Canonical, de-duplicated list of known health sections; null (never configured) means all of them.
+     *
+     * @return list<string>
+     */
+    private function healthSections(mixed $value): array
+    {
+        if ($value === null) {
+            return HealthReport::SECTIONS;
+        }
+        $selected = is_array($value) ? $value : explode(',', (string) $value);
+
+        return array_values(array_intersect(HealthReport::SECTIONS, array_map(static fn (mixed $item): string => trim((string) $item), $selected)));
     }
 
     /** @param array<string, mixed> $settings */

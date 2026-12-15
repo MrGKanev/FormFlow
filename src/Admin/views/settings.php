@@ -147,6 +147,19 @@ $settingsTabs = [
 
 <?php if ($activeTab === 'maintenance'): ?>
     <div class="settings-grid">
+        <section class="panel"><div class="section-heading"><h2>Health endpoint</h2><span class="badge">/health</span></div>
+            <form method="POST" action="/admin/settings" class="utility-form">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="tab" value="maintenance"><input type="hidden" name="action" value="save">
+                <input type="hidden" name="health_enabled" value="0">
+                <label><input type="checkbox" name="health_enabled" value="1"<?= ($settings['health_enabled'] ?? '1') === '1' ? ' checked' : '' ?>> <span>Enable the public /health endpoint (when off it answers 404; the Docker health check treats 404 as alive)</span></label>
+                <p class="page-meta">Details shown in the JSON response. The overall status and HTTP code always reflect database problems, even when a section is hidden.</p>
+                <input type="hidden" name="health_sections[]" value="">
+<?php $healthSelected = (array) ($settings['health_sections'] ?? \formflow\HealthReport::SECTIONS); foreach (['database' => 'Database state', 'mail_queue' => 'Mail queue (pending, failed, oldest age)', 'webhook_queue' => 'Webhook queue (pending, oldest age)', 'backup' => 'Last backup and verification'] as $section => $label): ?>
+                <label><input type="checkbox" name="health_sections[]" value="<?= $section ?>"<?= in_array($section, $healthSelected, true) ? ' checked' : '' ?>> <span><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></span></label>
+<?php endforeach; ?>
+                <div class="form-actions"><button type="submit">Save health settings</button></div>
+            </form>
+        </section>
         <section class="panel"><div class="section-heading"><h2>Retention cleanup</h2></div><form method="POST" action="/admin/settings" class="utility-form"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="tab" value="maintenance"><input type="hidden" name="action" value="cleanup"><label><span>Delete submissions older than days</span><input type="number" name="retention_days" min="1" value="<?= $value('retention_days', '180') ?>"></label><div class="form-actions"><button type="submit" class="secondary">Run cleanup</button></div></form></section>
         <section class="panel"><div class="section-heading"><h2>Backup</h2></div><div class="form-actions"><form method="POST" action="/admin/backup" class="utility-form"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>"><button type="submit" class="button secondary">Download database</button></form><form method="POST" action="/admin/config/export" class="utility-form"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>"><button type="submit" class="button secondary">Export config</button></form></div></section>
         <section class="panel"><div class="section-heading"><h2>Import config</h2></div><form method="POST" action="/admin/config/import" class="utility-form"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>"><label><span>Config JSON</span><textarea name="config_json" rows="7"></textarea></label><div class="form-actions"><button type="submit" class="secondary">Import config</button></div></form></section>

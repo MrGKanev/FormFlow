@@ -100,4 +100,32 @@ final class HealthReportTest extends TestCase
 
         self::assertSame(['last_success_at' => null, 'verification' => 'unknown', 'verified_at' => null], $report['body']['backup']);
     }
+
+    public function testOnlyTheSelectedSectionsAreReported(): void
+    {
+        $database = $this->root . '/storage/submissions.sqlite';
+        new SqliteSubmissionRepository($database);
+
+        $all = HealthReport::collect($database, $this->root, 1000)['body'];
+        self::assertArrayHasKey('mail_queue', $all);
+        self::assertArrayHasKey('backup', $all);
+
+        $some = HealthReport::collect($database, $this->root, 1000, ['mail_queue'])['body'];
+        self::assertSame(['status', 'service', 'time', 'mail_queue'], array_keys($some));
+
+        $none = HealthReport::collect($database, $this->root, 1000, [])['body'];
+        self::assertSame(['status', 'service', 'time'], array_keys($none));
+    }
+
+    public function testHiddenDatabaseSectionStillTurnsStatusDegradedWhenDatabaseIsUnreadable(): void
+    {
+        $database = $this->root . '/storage/submissions.sqlite';
+        file_put_contents($database, str_repeat('garbage ', 200));
+
+        $report = HealthReport::collect($database, $this->root, 1000, []);
+
+        self::assertFalse($report['healthy']);
+        self::assertSame('degraded', $report['body']['status']);
+        self::assertArrayNotHasKey('database', $report['body']);
+    }
 }

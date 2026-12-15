@@ -232,8 +232,27 @@ final class AppRouter
         HTML;
     }
 
+    /** @return list<string>|null */
+    private function healthSections(): ?array
+    {
+        $configured = getenv('HEALTH_SECTIONS');
+        if ($configured === false) {
+            return null;
+        }
+
+        return array_values(array_intersect(HealthReport::SECTIONS, array_map('trim', explode(',', $configured))));
+    }
+
     private function dispatchHealth(): void
     {
+        if (getenv('HEALTH_ENABLED') === '0') {
+            http_response_code(404);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'Not found';
+
+            return;
+        }
+
         $health = [
             'status' => 'ok',
             'service' => 'formflow',
@@ -241,7 +260,7 @@ final class AppRouter
         ];
 
         if ($this->wantsJsonResponse()) {
-            $report = HealthReport::collect($this->factory->databasePath(), $this->root);
+            $report = HealthReport::collect($this->factory->databasePath(), $this->root, null, $this->healthSections());
             http_response_code($report['healthy'] ? 200 : 503);
             header('Content-Type: application/json; charset=utf-8');
             header('Cache-Control: no-store');

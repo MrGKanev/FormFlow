@@ -213,4 +213,32 @@ final class AdminSettingsControllerTest extends AdminDirectControllerTestCase
         self::assertStringContainsString('Choose a MaxMind .mmdb file', $response['body']);
         self::assertSame([], $this->auditEntries());
     }
+
+    public function testHealthEndpointSettingsAreShownAndSavedFromTheMaintenanceTab(): void
+    {
+        $_GET = ['tab' => 'maintenance'];
+        $body = $this->controller()->settings()['body'];
+        self::assertStringContainsString('name="health_enabled"', $body);
+        self::assertStringContainsString('name="health_sections[]" value="mail_queue"', $body);
+
+        $this->post($this->validSettings(['tab' => 'maintenance', 'health_enabled' => '0', 'health_sections' => ['', 'database']]));
+        $response = $this->controller()->settings();
+
+        self::assertSame('/admin/settings?tab=maintenance&saved=1', $response['redirect']);
+        $env = (string) file_get_contents($this->files['env']);
+        self::assertStringContainsString("HEALTH_ENABLED='0'", $env);
+        self::assertStringContainsString("HEALTH_SECTIONS='database'", $env);
+
+        // The real form posts only its own fields; the rest comes from the stored settings.
+        $this->post(['tab' => 'maintenance', 'action' => 'save', 'health_enabled' => '1', 'health_sections' => ['', 'database']]);
+        self::assertSame('/admin/settings?tab=maintenance&saved=1', $this->controller()->settings()['redirect']);
+        self::assertStringContainsString("HEALTH_ENABLED='1'", (string) file_get_contents($this->files['env']));
+
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_POST = [];
+        $_GET = ['tab' => 'maintenance'];
+        $body = $this->controller()->settings()['body'];
+        self::assertMatchesRegularExpression('#name="health_sections\[\]" value="database"[^>]* checked#', $body);
+        self::assertDoesNotMatchRegularExpression('#name="health_sections\[\]" value="backup"[^>]* checked#', $body);
+    }
 }

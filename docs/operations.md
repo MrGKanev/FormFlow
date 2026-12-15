@@ -34,7 +34,11 @@ Thresholds: `DELIVERY_QUEUE_MAX_AGE_SECONDS` (900), `DELIVERY_WORKER_MAX_AGE_SEC
 `DELIVERY_FAILED_THRESHOLD` (1). Email alerts need SMTP + `DELIVERY_ALERT_EMAIL`.
 External checks: `GET /api/delivery-status` with `Authorization: Bearer $OPERATIONS_API_TOKEN` (503 when unhealthy).
 
-`GET /health` is public and unauthenticated. With `Accept: application/json` (or `?format=json`) it returns
+`GET /health` is public and unauthenticated. Each installation decides in **Admin -> Settings -> Maintenance -> Health endpoint**
+whether it exists (`HEALTH_ENABLED`, default on; when off it answers 404) and which JSON sections it shows
+(`HEALTH_SECTIONS`, comma list of `database`, `mail_queue`, `webhook_queue`, `backup`; default all). Hidden sections
+never hide a failure: `status` and the 503 code still report an unreadable database. The Docker health check treats 404
+as alive, so disabling the endpoint does not mark the container unhealthy. With `Accept: application/json` (or `?format=json`) it returns
 `status` (`ok`/`degraded`), `database.status` (`ok`, `unavailable`, `not_initialized`), `mail_queue` and
 `webhook_queue` (`pending`, `oldest_pending_age_seconds`; mail also `failed`) and `backup`
 (`last_success_at`, `verification` of `ok`/`failed`/`unknown`, `verified_at`). It answers 503 only when the
