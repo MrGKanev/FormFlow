@@ -8,6 +8,7 @@
 /** @var string|null $search */
 /** @var string|null $dateFrom */
 /** @var string|null $dateTo */
+/** @var string|null $tag */
 /** @var list<array<string, mixed>> $analytics */
 $statusOptions = [
     '' => 'All statuses',
@@ -22,7 +23,7 @@ if ($status !== null && !array_key_exists($status, $statusOptions)) {
 }
 $statusClass = static fn (string $value): string => 'status-' . preg_replace('/[^a-z0-9_-]+/i', '-', strtolower($value));
 $pageCount = (int) max(1, ceil($total / $perPage));
-$pageUrl = static function (int $targetPage) use ($formId, $status, $search, $dateFrom, $dateTo, $perPage): string {
+$pageUrl = static function (int $targetPage) use ($formId, $status, $search, $dateFrom, $dateTo, $perPage, $tag): string {
     $query = ['page' => $targetPage, 'per_page' => $perPage];
 
     if ($formId !== null) {
@@ -45,6 +46,10 @@ $pageUrl = static function (int $targetPage) use ($formId, $status, $search, $da
         $query['date_to'] = $dateTo;
     }
 
+    if ($tag !== null) {
+        $query['tag'] = $tag;
+    }
+
     return '/admin?' . http_build_query($query);
 };
 $exportQuery = http_build_query([
@@ -53,6 +58,7 @@ $exportQuery = http_build_query([
     'q' => $search,
     'date_from' => $dateFrom,
     'date_to' => $dateTo,
+    'tag' => $tag,
 ]);
 ?>
 <div class="page-header">
@@ -89,6 +95,10 @@ $exportQuery = http_build_query([
     <label>
         <span>Form ID</span>
         <input type="text" name="form_id" placeholder="contact" value="<?= htmlspecialchars((string) $formId, ENT_QUOTES, 'UTF-8') ?>">
+    </label>
+    <label>
+        <span>Tag</span>
+        <input type="text" name="tag" placeholder="urgent" value="<?= htmlspecialchars((string) $tag, ENT_QUOTES, 'UTF-8') ?>" maxlength="40">
     </label>
     <label>
         <span>Status</span>
@@ -172,9 +182,12 @@ $exportQuery = http_build_query([
             <select name="bulk_action" aria-label="Bulk action">
                 <option value="review">Mark reviewed</option>
                 <option value="resend">Resend failed</option>
+                <option value="tag_add">Add tag</option>
+                <option value="tag_remove">Remove tag</option>
                 <option value="export">Export selected</option>
                 <option value="delete">Delete selected</option>
             </select>
+            <input type="text" name="bulk_tag" maxlength="40" placeholder="Tag for add/remove" aria-label="Tag for bulk add or remove">
             <button type="submit" class="secondary">Apply</button>
         </div>
     </div>

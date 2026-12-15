@@ -76,7 +76,7 @@ final class MailDeliveryWorker
             try {
                 $this->mailSender->send(
                     $recipient,
-                    (string) ($config['subject'] ?? 'New form submission'),
+                    MessageTemplates::notificationSubject($formId, $config, $payload),
                     SubmissionPayloadFormatter::displayFields($payload)
                 );
             } catch (Throwable $exception) {

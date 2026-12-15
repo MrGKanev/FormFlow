@@ -10,8 +10,9 @@ use RuntimeException;
 final class ExportDelivery
 {
     /** @param Closure(string, string, list<string>, array<int, mixed>): array{statusCode: int, body: string|false, error: string}|null $request
-     * @param Closure(list<string>, string, array<string, string>): int|null $process */
-    public function __construct(private readonly string $root, private readonly ?Closure $request = null, private readonly ?Closure $process = null)
+     * @param Closure(list<string>, string, array<string, string>): int|null $process
+     * @param Closure(): int|null $now Unix time used for S3 request signing (tests only) */
+    public function __construct(private readonly string $root, private readonly ?Closure $request = null, private readonly ?Closure $process = null, private readonly ?Closure $now = null)
     {
     }
 
@@ -55,14 +56,9 @@ final class ExportDelivery
             return 'SFTP authentication and host key verified. Target write access is checked during synchronization.';
         }
         if ($target['type'] === 's3') {
-            $headers = ['x-amz-content-sha256: ' . hash('sha256', '')];
-            if ($target['session_token_env'] !== '') {
-                $headers[] = 'x-amz-security-token: ' . $this->secret($target['session_token_env']);
-            }
-            $this->request($target['endpoint'] . '/' . rawurlencode($target['bucket']), '', $headers, [
+            $path = '/' . rawurlencode($target['bucket']);
+            $this->request($target['endpoint'] . $path, '', $this->s3Headers($target, 'HEAD', $path, hash('sha256', '')), [
                 CURLOPT_POST => false, CURLOPT_POSTFIELDS => null, CURLOPT_CUSTOMREQUEST => 'HEAD', CURLOPT_NOBODY => true,
-                CURLOPT_USERPWD => $this->secret($target['access_key_env']) . ':' . $this->secret($target['secret_key_env']),
-                CURLOPT_AWS_SIGV4 => 'aws:amz:' . $target['region'] . ':s3',
             ]);
             return 'S3 bucket is readable. Object write access is checked during synchronization.';
         }
@@ -106,17 +102,46 @@ final class ExportDelivery
         return $response;
     }
 
+    /**
+     * Signed request headers (AWS Signature V4, computed in PHP so no libcurl signing
+     * support is needed and the secret key never reaches cURL options).
+     *
+     * @param array<string, mixed> $target
+     * @return list<string>
+     */
+    private function s3Headers(array $target, string $method, string $path, string $payloadHash): array
+    {
+        $accessKey = $this->secret($target['access_key_env']);
+        $secretKey = $this->secret($target['secret_key_env']);
+        $timestamp = $this->now !== null ? ($this->now)() : Clock::nowTimestamp();
+        $host = (string) parse_url($target['endpoint'], PHP_URL_HOST);
+        $port = parse_url($target['endpoint'], PHP_URL_PORT);
+        if (is_int($port) && $port !== 443) {
+            $host .= ':' . $port;
+        }
+        $signed = ['host' => $host, 'x-amz-content-sha256' => $payloadHash, 'x-amz-date' => gmdate('Ymd\THis\Z', $timestamp)];
+        if ($target['session_token_env'] !== '') {
+            $signed['x-amz-security-token'] = $this->secret($target['session_token_env']);
+        }
+        $headers = ['Host: ' . $host];
+        foreach ($signed as $name => $value) {
+            if ($name !== 'host') {
+                $headers[] = $name . ': ' . $value;
+            }
+        }
+        $headers[] = 'Authorization: ' . AwsSigV4::authorization($method, $path, $signed, $payloadHash, $target['region'], 's3', $accessKey, $secretKey, $timestamp);
+
+        return $headers;
+    }
+
     /** @param array<string, mixed> $target
      * @param array<string, string> $files */
     private function s3(array $target, array $files): void
     {
-        if (!defined('CURLOPT_AWS_SIGV4')) {
-            throw new RuntimeException('S3 delivery requires cURL AWS signature support.');
-        }
-        $credentials = $this->secret($target['access_key_env']) . ':' . $this->secret($target['secret_key_env']);
         foreach ($files as $filename => $path) {
             $relative = ($target['directory'] === '' ? '' : $target['directory'] . '/') . $filename;
-            $url = $target['endpoint'] . '/' . rawurlencode($target['bucket']) . '/' . implode('/', array_map('rawurlencode', explode('/', $relative)));
+            $objectPath = '/' . rawurlencode($target['bucket']) . '/' . implode('/', array_map('rawurlencode', explode('/', $relative)));
+            $url = $target['endpoint'] . $objectPath;
             $hash = hash_file('sha256', $path);
             $size = filesize($path);
             if ($hash === false || $size === false) {
@@ -127,12 +152,9 @@ final class ExportDelivery
                 throw new RuntimeException('Cannot open S3 export.');
             }
             try {
-                $headers = ['Content-Type: ' . $this->mime($filename), 'x-amz-content-sha256: ' . $hash];
-                if ($target['session_token_env'] !== '') {
-                    $headers[] = 'x-amz-security-token: ' . $this->secret($target['session_token_env']);
-                }
+                $headers = ['Content-Type: ' . $this->mime($filename), ...$this->s3Headers($target, 'PUT', $objectPath, $hash)];
                 $this->request($url, '', $headers, [CURLOPT_POST => false, CURLOPT_POSTFIELDS => null, CURLOPT_CUSTOMREQUEST => 'PUT', CURLOPT_UPLOAD => true,
-                    CURLOPT_INFILE => $handle, CURLOPT_INFILESIZE => $size, CURLOPT_USERPWD => $credentials, CURLOPT_AWS_SIGV4 => 'aws:amz:' . $target['region'] . ':s3']);
+                    CURLOPT_INFILE => $handle, CURLOPT_INFILESIZE => $size]);
             } finally {
                 fclose($handle);
             }

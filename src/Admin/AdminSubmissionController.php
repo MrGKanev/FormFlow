@@ -7,6 +7,7 @@ namespace formflow\Admin;
 use formflow\AdminAuth;
 use formflow\AuditLogRepositoryInterface;
 use formflow\MailSenderInterface;
+use formflow\SubmissionHistoryRepositoryInterface;
 use formflow\SubmissionRepositoryInterface;
 use formflow\SubmissionNotesRepositoryInterface;
 use formflow\WebhookDeliveryRepositoryInterface;
@@ -33,10 +34,10 @@ final class AdminSubmissionController
     /** @return array<string, mixed> */
     public function dashboard(): array
     {
-        [$formId, $status, $search, $dateFrom, $dateTo, $perPage] = $this->filters($_GET);
+        [$formId, $status, $search, $dateFrom, $dateTo, $perPage, $tag] = $this->filters($_GET);
         $page = max(1, (int) ($_GET['page'] ?? 1));
-        $submissions = $this->submissions->findPaginated($formId, $status, $page, $perPage, $search, $dateFrom, $dateTo);
-        $total = $this->submissions->count($formId, $status, $search, $dateFrom, $dateTo);
+        $submissions = $this->submissions->findPaginated($formId, $status, $page, $perPage, $search, $dateFrom, $dateTo, $tag);
+        $total = $this->submissions->count($formId, $status, $search, $dateFrom, $dateTo, $tag);
 
         return $this->htmlResponse(200, $this->renderer->render('dashboard', [
             'submissions' => $submissions,
@@ -48,6 +49,7 @@ final class AdminSubmissionController
             'search' => $search,
             'dateFrom' => $dateFrom,
             'dateTo' => $dateTo,
+            'tag' => $tag,
             'analytics' => $this->submissions->analytics(),
             'containerClass' => 'admin-wide',
         ], 'Submissions'));
@@ -64,7 +66,10 @@ final class AdminSubmissionController
 
         return $this->htmlResponse(200, $this->renderer->render(
             'submission',
-            ['submission' => $submission],
+            [
+                'submission' => $submission,
+                'history' => $this->historyFor($id),
+            ],
             'Submission #' . $id
         ));
     }
@@ -149,9 +154,10 @@ final class AdminSubmissionController
             } catch (\InvalidArgumentException) {
                 $submission['internal_notes'] = trim($_POST['internal_notes']);
                 $submission['internal_tags'] = json_encode(array_values(array_filter(array_map('trim', explode(',', $_POST['internal_tags'])), static fn (string $tag): bool => $tag !== '')), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                return $this->htmlResponse(422, $this->renderer->render('submission', ['submission' => $submission, 'error' => 'Use up to 10 tags of 40 characters and notes of up to 5,000 characters.'], 'Submission #' . $id));
+                return $this->htmlResponse(422, $this->renderer->render('submission', ['submission' => $submission, 'history' => $this->historyFor($id), 'error' => 'Use up to 10 tags of 40 characters and notes of up to 5,000 characters.'], 'Submission #' . $id));
             }
             $this->submissions->updateInternalNotes($id, $notes, $tags);
+            $this->recordNotesHistory($id, $submission, $notes, $tags);
             $this->recordAudit('submission.internal_notes', 'Updated internal notes and tags for submission #' . $id . '.');
             return ['status' => 302, 'body' => '', 'redirect' => '/admin/submissions/' . $id];
         }
@@ -164,13 +170,18 @@ final class AdminSubmissionController
             if (!is_string($approval) || !in_array($approval, ['pending', 'approved', 'rejected'], true)) {
                 return $this->htmlResponse(422, '<h1>Invalid publication approval.</h1>');
             }
+            $previousApproval = (string) ($submission['publication_approval'] ?? 'pending');
             $this->submissions->setApproval($id, $approval);
+            if ($previousApproval !== $approval) {
+                $this->recordHistory($id, 'approval', $previousApproval . ' -> ' . $approval);
+            }
             $this->recordAudit('submission.publication_approval', 'Set submission #' . $id . ' publication approval to ' . $approval . '.');
             return ['status' => 302, 'body' => '', 'redirect' => '/admin/submissions/' . $id];
         }
 
         if ($action === 'review') {
             $this->submissions->markReviewed($id);
+            $this->recordHistory($id, 'reviewed', 'Marked reviewed.');
             $this->recordAudit('submission.review', 'Marked submission #' . $id . ' reviewed.');
 
             return ['status' => 302, 'body' => '', 'redirect' => '/admin/submissions/' . $id];
@@ -185,13 +196,14 @@ final class AdminSubmissionController
 
         if ($action === 'resend') {
             $error = $this->service->resend($submission);
+            $this->recordStatusChange($id, (string) $submission['status']);
 
             if ($error !== null) {
                 $this->recordAudit('submission.resend_failed', 'Resend failed for submission #' . (int) $submission['id'] . '.');
 
                 return $this->htmlResponse(422, $this->renderer->render(
                     'submission',
-                    ['submission' => $this->submissions->find($id) ?? $submission, 'error' => $error],
+                    ['submission' => $this->submissions->find($id) ?? $submission, 'history' => $this->historyFor($id), 'error' => $error],
                     'Submission #' . $id
                 ));
             }
@@ -207,8 +219,8 @@ final class AdminSubmissionController
     /** @return array<string, mixed> */
     public function export(): array
     {
-        [$formId, $status, $search, $dateFrom, $dateTo] = $this->filters($_GET);
-        $rows = $this->submissions->iterateForExport($formId, $status, $search, $dateFrom, $dateTo);
+        [$formId, $status, $search, $dateFrom, $dateTo, , $tag] = $this->filters($_GET);
+        $rows = $this->submissions->iterateForExport($formId, $status, $search, $dateFrom, $dateTo, $tag);
         $this->recordAudit('submissions.export', 'Started streaming submission export.');
 
         return $this->streamCsvResponse($rows);
@@ -239,12 +251,19 @@ final class AdminSubmissionController
             return $this->csvResponse($rows, 'formflow-selected-submissions.csv');
         }
 
+        if ($action === 'tag_add' || $action === 'tag_remove') {
+            return $this->bulkTag($ids, $action === 'tag_add');
+        }
+
         // Fetch the selected rows once. The previous per-ID find() produced an
         // unnecessary N+1 read pattern for every bulk action.
         $selectedSubmissions = $this->submissions->findByIds($ids);
 
         if ($action === 'review') {
             $this->submissions->markReviewedMany(array_column($selectedSubmissions, 'id'));
+            foreach ($selectedSubmissions as $submission) {
+                $this->recordHistory((int) $submission['id'], 'reviewed', 'Marked reviewed.');
+            }
         }
 
         if ($action === 'delete') {
@@ -256,10 +275,39 @@ final class AdminSubmissionController
 
             if ($action === 'resend' && (string) $submission['status'] === 'failed') {
                 $this->service->resend($submission);
+                $this->recordStatusChange($id, (string) $submission['status']);
             }
         }
 
         $this->recordAudit('submissions.bulk_' . $action, 'Ran bulk action on ' . count($ids) . ' submissions.');
+
+        return ['status' => 302, 'body' => '', 'redirect' => '/admin'];
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return array<string, mixed>
+     */
+    private function bulkTag(array $ids, bool $add): array
+    {
+        if (!$this->submissions instanceof SubmissionNotesRepositoryInterface) {
+            return $this->htmlResponse(503, '<h1>Internal tags are unavailable.</h1>');
+        }
+
+        try {
+            $tag = \formflow\SubmissionNotes::parseTag(is_string($_POST['bulk_tag'] ?? null) ? $_POST['bulk_tag'] : '');
+        } catch (\InvalidArgumentException) {
+            return $this->htmlResponse(422, '<h1>Enter one tag of up to 40 characters without commas.</h1>');
+        }
+
+        $changed = $this->submissions->changeTag($ids, $tag, $add);
+        foreach ($changed as $changedId) {
+            $this->recordHistory($changedId, 'tags', ($add ? 'Added' : 'Removed') . ' tag "' . $tag . '".');
+        }
+        $this->recordAudit(
+            $add ? 'submissions.bulk_tag_add' : 'submissions.bulk_tag_remove',
+            ($add ? 'Added' : 'Removed') . ' tag "' . $tag . '" on ' . count($changed) . ' of ' . count($ids) . ' selected submissions.'
+        );
 
         return ['status' => 302, 'body' => '', 'redirect' => '/admin'];
     }
@@ -424,7 +472,7 @@ final class AdminSubmissionController
 
     /**
      * @param array<string, mixed> $source
-     * @return array{0: string|null, 1: string|null, 2: string|null, 3: string|null, 4: string|null, 5: int}
+     * @return array{0: string|null, 1: string|null, 2: string|null, 3: string|null, 4: string|null, 5: int, 6: string|null}
      */
     private function filters(array $source): array
     {
@@ -439,7 +487,9 @@ final class AdminSubmissionController
             $perPage = self::PER_PAGE;
         }
 
-        return [$formId, $status, $search, $dateFrom, $dateTo, $perPage];
+        $tag = isset($source['tag']) && is_string($source['tag']) && trim($source['tag']) !== '' ? trim($source['tag']) : null;
+
+        return [$formId, $status, $search, $dateFrom, $dateTo, $perPage, $tag];
     }
 
     /** @param array<string, mixed> $upload */
@@ -493,6 +543,49 @@ final class AdminSubmissionController
             (string) ($_SESSION['csrf_token'] ?? ''),
             (string) ($_POST['csrf_token'] ?? '')
         );
+    }
+
+    /** @return list<array{actor: string, event: string, detail: string, created_at: string}> */
+    private function historyFor(int $submissionId): array
+    {
+        return $this->submissions instanceof SubmissionHistoryRepositoryInterface ? $this->submissions->history($submissionId) : [];
+    }
+
+    private function recordHistory(int $submissionId, string $event, string $detail): void
+    {
+        if ($this->submissions instanceof SubmissionHistoryRepositoryInterface) {
+            $this->submissions->recordHistory($submissionId, $this->auth->username(), $event, $detail);
+        }
+    }
+
+    private function recordStatusChange(int $submissionId, string $previousStatus): void
+    {
+        $current = (string) ($this->submissions->find($submissionId)['status'] ?? $previousStatus);
+        if ($current !== $previousStatus) {
+            $this->recordHistory($submissionId, 'status', $previousStatus . ' -> ' . $current);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $before
+     * @param list<string> $tags
+     */
+    private function recordNotesHistory(int $submissionId, array $before, string $notes, array $tags): void
+    {
+        $oldTags = json_decode((string) ($before['internal_tags'] ?? '[]'), true);
+        $oldTags = is_array($oldTags) ? array_values(array_filter($oldTags, 'is_string')) : [];
+        $changes = [];
+
+        // Note text is private and may be long, so only the fact of the change is kept.
+        if ((string) ($before['internal_notes'] ?? '') !== $notes) {
+            $changes[] = 'notes updated';
+        }
+        if ($oldTags !== $tags) {
+            $changes[] = 'tags: ' . implode(', ', $oldTags) . ' -> ' . implode(', ', $tags);
+        }
+        if ($changes !== []) {
+            $this->recordHistory($submissionId, $changes[0] === 'notes updated' ? 'notes' : 'tags', implode('; ', $changes));
+        }
     }
 
     private function recordAudit(string $action, string $detail): void

@@ -1,6 +1,8 @@
 <?php
 /** @var array<string, mixed> $submission */
 /** @var string|null $error */
+/** @var list<array{actor: string, event: string, detail: string, created_at: string}> $history */
+$history = get_defined_vars()['history'] ?? [];
 $payload = json_decode((string) $submission['payload'], true) ?? [];
 $displayPayload = \formflow\SubmissionPayloadFormatter::displayFields(is_array($payload) ? $payload : []);
 $uploads = [];
@@ -82,6 +84,27 @@ $statusClass = 'status-' . preg_replace('/[^a-z0-9_-]+/i', '-', strtolower($subm
         <div class="form-actions"><button type="submit">Save notes and tags</button></div>
     </form>
 </section>
+
+<?php if ($history !== []): ?>
+<section class="panel">
+    <div class="section-heading"><h2>History</h2></div>
+    <div class="table-wrap embedded">
+        <table>
+            <thead><tr><th>When</th><th>Who</th><th>Change</th><th>Details</th></tr></thead>
+            <tbody>
+            <?php foreach ($history as $entry): ?>
+                <tr>
+                    <td><time datetime="<?= htmlspecialchars($entry['created_at'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($entry['created_at'], ENT_QUOTES, 'UTF-8') ?></time></td>
+                    <td><?= htmlspecialchars($entry['actor'], ENT_QUOTES, 'UTF-8') ?></td>
+                    <td><?= htmlspecialchars($entry['event'], ENT_QUOTES, 'UTF-8') ?></td>
+                    <td><?= htmlspecialchars($entry['detail'], ENT_QUOTES, 'UTF-8') ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+</section>
+<?php endif; ?>
 
 <div class="table-wrap">
     <table class="key-value">

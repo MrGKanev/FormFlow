@@ -83,7 +83,7 @@ FORMFLOW_EXPORT_CLOUDFLARE_TOKEN=...   FORMFLOW_GIT_TOKEN_DIRECTORY=...
   read-only key mount and strict host checking. Hooks disabled, no force-push, only generated paths staged,
   rejected pushes rebuilt from the remote head, 60 s timeout per command.
 - **S3-compatible** (AWS, R2, MinIO): HTTPS endpoint origin, bucket, region, optional prefix, access/secret
-  (and session token) variable names; SigV4, TLS verified, no redirects; bucket must exist.
+  (and session token) variable names; requests are signed with AWS Signature V4 in PHP (no libcurl signing support or SDK needed), TLS verified, no redirects; bucket must exist. The admin export page's connection test sends a signed `HEAD` on the bucket.
 - **SFTP:** host, port, user, absolute directory, key and known_hosts path variables; strict host checking;
   temp upload then rename (leftover `.formflow-*` files may need manual cleanup).
 - **Cloudflare Pages:** account ID, **dedicated** Direct Upload project, branch, token variable. Direct Upload replaces

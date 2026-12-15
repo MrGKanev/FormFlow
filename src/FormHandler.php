@@ -154,7 +154,7 @@ final class FormHandler
             try {
                 $this->mailService->send(
                     $destination['recipient'],
-                    $config['subject'],
+                    MessageTemplates::notificationSubject($formId, $config, $fields),
                     SubmissionPayloadFormatter::displayFields($fields)
                 );
 

@@ -13,6 +13,18 @@ final class SubmissionNotes
     public const MAX_TAGS = 10;
     public const MAX_TAG_LENGTH = 40;
 
+    /** @throws InvalidArgumentException when the value is not a single valid tag */
+    public static function parseTag(string $tag): string
+    {
+        $tag = trim($tag);
+
+        if ($tag === '' || str_contains($tag, ',') || mb_strlen($tag) > self::MAX_TAG_LENGTH || preg_match('/[\x00-\x1F\x7F]/', $tag) === 1) {
+            throw new InvalidArgumentException('Invalid tag.');
+        }
+
+        return $tag;
+    }
+
     /**
      * @return array{notes: string, tags: list<string>}
      * @throws InvalidArgumentException when the notes or tags exceed the limits
