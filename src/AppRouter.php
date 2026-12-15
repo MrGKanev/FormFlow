@@ -241,8 +241,11 @@ final class AppRouter
         ];
 
         if ($this->wantsJsonResponse()) {
+            $report = HealthReport::collect($this->factory->databasePath(), $this->root);
+            http_response_code($report['healthy'] ? 200 : 503);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode($health, JSON_UNESCAPED_SLASHES);
+            header('Cache-Control: no-store');
+            echo json_encode($report['body'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
             return;
         }

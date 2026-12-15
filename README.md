@@ -35,6 +35,7 @@ Docker: `docker compose up -d --build` (see [Setup](docs/setup.md)).
 | [Architecture](docs/architecture.md) | Request, validation, storage, mail queue and export flow (Mermaid diagram) |
 | [Database](docs/database.md) | Tables, indexes, FTS5 search index and migrations |
 | [Operations](docs/operations.md) | Queues, workers, monitoring, backup/restore, export destinations, symlink rule, troubleshooting, retention/GDPR, analytics API |
+| [Webhooks](docs/webhooks.md) | Signed outgoing webhooks and how to verify them |
 | [Exports](docs/exports.md) | Public exports, Git sync, S3/SFTP/Cloudflare, scheduling, incremental mode |
 | [Development](docs/development.md) | Tests, static analysis, releases |
 

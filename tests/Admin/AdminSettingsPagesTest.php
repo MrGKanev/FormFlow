@@ -135,6 +135,50 @@ final class AdminSettingsPagesTest extends AdminTestCase
         }
     }
 
+    public function testPasswordChangeRotatesSessionIdAndEndsTheSession(): void
+    {
+        $files = $this->settingsFiles();
+
+        try {
+            $controller = $this->makeController(envPath: $files['env'], adminConfigPath: $files['admin'], securityConfigPath: $files['security']);
+            $this->login($controller);
+            $controller->handle('admin/settings');
+            $before = session_id();
+            self::assertNotSame('', $before);
+
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['admin_username' => 'admin', 'admin_password' => 'brand-new-password', 'csrf_token' => $this->csrfToken()];
+            $controller->handle('admin/settings');
+
+            self::assertNotSame($before, session_id());
+            self::assertArrayNotHasKey('admin_logged_in', $_SESSION);
+        } finally {
+            $this->removeSettingsFiles($files);
+        }
+    }
+
+    public function testSavingSettingsWithoutPasswordChangeKeepsTheSessionId(): void
+    {
+        $files = $this->settingsFiles();
+
+        try {
+            $controller = $this->makeController(envPath: $files['env'], adminConfigPath: $files['admin'], securityConfigPath: $files['security']);
+            $this->login($controller);
+            $controller->handle('admin/settings');
+            $before = session_id();
+
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_POST = ['admin_username' => 'admin', 'admin_password' => '', 'csrf_token' => $this->csrfToken()];
+            $result = $controller->handle('admin/settings');
+
+            self::assertSame(302, $result['status']);
+            self::assertSame($before, session_id());
+            self::assertTrue($_SESSION['admin_logged_in'] ?? false);
+        } finally {
+            $this->removeSettingsFiles($files);
+        }
+    }
+
     public function testSettingsTabSavePreservesValuesFromOtherTabs(): void
     {
         $files = $this->settingsFiles();

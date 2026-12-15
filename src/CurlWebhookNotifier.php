@@ -20,7 +20,7 @@ final class CurlWebhookNotifier implements WebhookNotifierInterface
         ?WebhookTransportInterface $transport = null,
         private readonly bool $defer = false
     ) {
-        $this->transport = $transport ?? new CurlWebhookTransport();
+        $this->transport = $transport ?? CurlWebhookTransport::fromEnvironment();
     }
 
     /**

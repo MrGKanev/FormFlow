@@ -7,8 +7,14 @@ namespace formflow;
 final class CurlWebhookTransport implements DetailedWebhookTransportInterface
 {
     /** @param callable(string): list<string>|null $resolver */
-    public function __construct(private $resolver = null)
+    public function __construct(private $resolver = null, private readonly string $signingSecret = '')
     {
+    }
+
+    /** Signs requests when WEBHOOK_SIGNING_SECRET is set; see docs/webhooks.md. */
+    public static function fromEnvironment(?callable $resolver = null): self
+    {
+        return new self($resolver, (string) (getenv('WEBHOOK_SIGNING_SECRET') ?: ''));
     }
 
     public function postJson(string $url, array $payload): ?string
@@ -39,9 +45,16 @@ final class CurlWebhookTransport implements DetailedWebhookTransportInterface
         if ($deliveryId !== null) {
             $headers[] = 'X-FormFlow-Delivery-ID: ' . $deliveryId;
         }
+        $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        if ($this->signingSecret !== '') {
+            // Stamped per attempt so a retried delivery is never rejected as stale.
+            $timestamp = (string) Clock::nowTimestamp();
+            $headers[] = 'X-FormFlow-Timestamp: ' . $timestamp;
+            $headers[] = 'X-FormFlow-Signature: sha256=' . hash_hmac('sha256', $timestamp . '.' . $body, $this->signingSecret);
+        }
         $result = CurlHttpClient::post(
             $url,
-            json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            $body,
             $headers,
             3,
             2,

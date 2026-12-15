@@ -25,6 +25,42 @@ final class PublicRoutesTest extends TestCase
         $this->assertArrayHasKey('time', $health);
     }
 
+    public function testHealthRouteReportsDatabaseQueueAndBackupWithoutSecrets(): void
+    {
+        file_put_contents($this->root . '/.env', "APP_ENV='test'\n");
+        $repository = new SqliteSubmissionRepository($this->root . '/storage/submissions.sqlite');
+        $repository->create('contact', ['email' => 'private@example.com'], null, 'pending_mail');
+        $environment = ['DATABASE_PATH' => 'storage/submissions.sqlite', 'OPERATIONS_API_TOKEN' => 'super-secret-token', 'IP_HASH_SECRET' => 'super-secret-hash'];
+
+        [$exit, $output, $error] = $this->request('/health', ['HTTP_ACCEPT' => 'application/json'], [], $this->root, $environment, true);
+
+        self::assertSame(0, $exit, $error);
+        $response = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(200, $response['status']);
+        self::assertSame('ok', $response['body']['status']);
+        self::assertSame('ok', $response['body']['database']['status']);
+        self::assertSame(1, $response['body']['mail_queue']['pending']);
+        self::assertIsInt($response['body']['mail_queue']['oldest_pending_age_seconds']);
+        self::assertSame('unknown', $response['body']['backup']['verification']);
+        self::assertStringNotContainsString('private', $output);
+        self::assertStringNotContainsString('super-secret', $output);
+    }
+
+    public function testHealthRouteReturns503WhenDatabaseIsUnreadable(): void
+    {
+        file_put_contents($this->root . '/.env', "APP_ENV='test'\n");
+        file_put_contents($this->root . '/storage/submissions.sqlite', str_repeat('garbage ', 200));
+
+        [$exit, $output, $error] = $this->request('/health', ['HTTP_ACCEPT' => 'application/json'], [], $this->root, ['DATABASE_PATH' => 'storage/submissions.sqlite'], true);
+
+        self::assertSame(0, $exit, $error);
+        $response = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(503, $response['status']);
+        self::assertSame('degraded', $response['body']['status']);
+        self::assertSame('unavailable', $response['body']['database']['status']);
+        self::assertStringNotContainsString($this->root, $output);
+    }
+
     public function testHealthRouteRendersHtmlWhenTheClientDoesNotAskForJson(): void
     {
         [$exitCode, $output, $error] = $this->request('/health', ['HTTP_ACCEPT' => 'text/html']);

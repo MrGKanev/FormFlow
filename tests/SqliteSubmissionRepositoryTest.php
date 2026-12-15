@@ -571,8 +571,9 @@ final class SqliteSubmissionRepositoryTest extends TestCase
             $repository->updateInternalNotes($first, 'legacy-note text', ['legacy-tag']);
             unset($repository);
 
-            // Reproduce a database created before notes were indexed.
+            // Reproduce a database created before notes were indexed (and before schema versioning).
             $old = new PDO('sqlite:' . $path);
+            $old->exec('PRAGMA user_version = 0');
             $old->exec('DROP TRIGGER submissions_search_ai');
             $old->exec('DROP TRIGGER submissions_search_au');
             $old->exec('DROP TRIGGER submissions_search_ad');
@@ -596,6 +597,54 @@ final class SqliteSubmissionRepositoryTest extends TestCase
             self::assertSame(1, (int) $old->query("SELECT COUNT(*) FROM submissions_search WHERE submissions_search MATCH '\"fresh-note\"'")->fetchColumn());
         } finally {
             unset($repository, $old);
+            foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
+                is_file($file) && unlink($file);
+            }
+        }
+    }
+
+    public function testSchemaVersionIsStampedAndGatesTheSearchIndexMigration(): void
+    {
+        $path = sys_get_temp_dir() . '/formflow-version-' . bin2hex(random_bytes(6)) . '.sqlite';
+        try {
+            $repository = new SqliteSubmissionRepository($path);
+            $inspect = new PDO('sqlite:' . $path);
+            self::assertSame(1, (int) $inspect->query('PRAGMA user_version')->fetchColumn());
+
+            // The recorded version is authoritative: an up-to-date version is never
+            // second-guessed by reading trigger SQL, so nothing is rebuilt.
+            foreach (['ai', 'au', 'ad'] as $suffix) {
+                $inspect->exec('DROP TRIGGER submissions_search_' . $suffix);
+            }
+            $inspect->exec('DROP TABLE submissions_search');
+            new SqliteSubmissionRepository($path);
+            self::assertSame(0, (int) $inspect->query("SELECT COUNT(*) FROM sqlite_master WHERE name = 'submissions_search'")->fetchColumn());
+
+            // A database from before versioning (user_version 0) is migrated and stamped once.
+            $inspect->exec('PRAGMA user_version = 0');
+            $inspect->exec("INSERT INTO submissions (form_id, payload, status, created_at) VALUES ('contact', '{}', 'received', '2026-10-01T00:00:00+00:00')");
+            new SqliteSubmissionRepository($path);
+            self::assertSame(1, (int) $inspect->query('PRAGMA user_version')->fetchColumn());
+            self::assertSame(1, (int) $inspect->query('SELECT COUNT(*) FROM submissions_search')->fetchColumn());
+        } finally {
+            unset($repository, $inspect);
+            foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
+                is_file($file) && unlink($file);
+            }
+        }
+    }
+
+    public function testNewerSchemaVersionIsLeftUntouched(): void
+    {
+        $path = sys_get_temp_dir() . '/formflow-newer-' . bin2hex(random_bytes(6)) . '.sqlite';
+        try {
+            new SqliteSubmissionRepository($path);
+            $inspect = new PDO('sqlite:' . $path);
+            $inspect->exec('PRAGMA user_version = 7');
+            new SqliteSubmissionRepository($path);
+            self::assertSame(7, (int) $inspect->query('PRAGMA user_version')->fetchColumn());
+        } finally {
+            unset($inspect);
             foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
                 is_file($file) && unlink($file);
             }

@@ -6,14 +6,22 @@ namespace formflow;
 
 use RuntimeException;
 
-/** @phpstan-import-type DeliveryStatus from DeliveryMonitor */
+/**
+ * @phpstan-type AlertStatus array{healthy: bool, checked_at: string, alerts: list<string>}
+ */
 final class DeliveryAlertNotifier
 {
-    public function __construct(private readonly MailSenderInterface $sender, private readonly string $statePath, private readonly int $repeatAfterSeconds = 3600)
-    {
+    public function __construct(
+        private readonly MailSenderInterface $sender,
+        private readonly string $statePath,
+        private readonly int $repeatAfterSeconds = 3600,
+        private readonly string $alertSubject = 'FormFlow delivery alert',
+        private readonly string $recoverySubject = 'FormFlow deliveries recovered',
+        private readonly string $recoveryMessage = 'Delivery queues recovered.'
+    ) {
     }
 
-    /** @param DeliveryStatus $status Returns true only when a notification was sent. */
+    /** @param AlertStatus $status Returns true only when a notification was sent. */
     public function notify(array $status, string $recipient, ?int $now = null): bool
     {
         if (filter_var($recipient, FILTER_VALIDATE_EMAIL) === false) {
@@ -42,9 +50,9 @@ final class DeliveryAlertNotifier
             if (!$status['healthy'] && ($state['fingerprint'] ?? null) === $fingerprint && $now >= $lastSent && $now - $lastSent < max(1, $this->repeatAfterSeconds)) {
                 return false;
             }
-            $this->sender->send($recipient, $status['healthy'] ? 'FormFlow deliveries recovered' : 'FormFlow delivery alert', [
+            $this->sender->send($recipient, $status['healthy'] ? $this->recoverySubject : $this->alertSubject, [
                 'checked_at' => $status['checked_at'],
-                'status' => $status['healthy'] ? 'Delivery queues recovered.' : implode(PHP_EOL, $status['alerts']),
+                'status' => $status['healthy'] ? $this->recoveryMessage : implode(PHP_EOL, $status['alerts']),
             ]);
             $content = json_encode(['fingerprint' => $fingerprint, 'sent_at' => $now, 'healthy' => $status['healthy']], JSON_THROW_ON_ERROR);
             rewind($handle);

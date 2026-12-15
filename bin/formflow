@@ -7,6 +7,7 @@ use formflow\CurlWebhookTransport;
 use formflow\AppVersion;
 use formflow\BackupService;
 use formflow\ScheduledBackup;
+use formflow\BackupVerifier;
 use formflow\OperationLock;
 use formflow\DeliveryAlertNotifier;
 use formflow\DeliveryMonitor;
@@ -140,6 +141,7 @@ function cliUsage(): void
     fwrite(STDERR, "  php bin/formflow backup:create --output=/private/backup.tar\n");
     fwrite(STDERR, "  php bin/formflow backup:restore --input=/private/backup.tar --target=/empty/directory\n");
     fwrite(STDERR, "  php bin/formflow backup:scheduled --directory=/private/backups\n");
+    fwrite(STDERR, "  php bin/formflow backup:verify --directory=/private/backups [--notify]\n");
     fwrite(STDERR, "  php bin/formflow delivery:status\n");
     fwrite(STDERR, "  php bin/formflow delivery:check [--notify]\n");
     fwrite(STDERR, "  php bin/formflow exports:work\n");
@@ -171,6 +173,24 @@ try {
         $summary = (new ScheduledBackup($root, $directory))->run($databasePath);
         echo json_encode($summary, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . PHP_EOL;
         exit(0);
+    }
+
+    if ($command === 'backup:verify') {
+        $directory = cliRequiredOption($argv, 'directory');
+        $notifier = null;
+        $recipient = (string) (getenv('DELIVERY_ALERT_EMAIL') ?: '');
+        if (in_array('--notify', $argv, true)) {
+            if (trim((string) (getenv('MAILER_DSN') ?: '')) === '' && trim((string) (getenv('SMTP_HOST') ?: '')) === '') {
+                throw new RuntimeException('Configure SMTP or MAILER_DSN before sending backup alerts.');
+            }
+            $notifier = BackupVerifier::alertNotifier(
+                new MailService(cliMailerDsnFromEnv(), getenv('MAIL_FROM') ?: '', getenv('MAIL_FROM_NAME') ?: 'formflow'),
+                $root
+            );
+        }
+        $result = (new BackupVerifier($root, $directory, $notifier, $recipient))->verify();
+        echo json_encode($result, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+        exit($result['ok'] ? 0 : 1);
     }
 
     if ($command === 'backup:restore') {
@@ -297,7 +317,7 @@ try {
         $heartbeat->started($activeWorker);
         $summary = (new WebhookDeliveryWorker(
             new SqliteWebhookDeliveryRepository($databasePath),
-            new CurlWebhookTransport()
+            CurlWebhookTransport::fromEnvironment()
         ))->process($limit);
 
         echo sprintf(

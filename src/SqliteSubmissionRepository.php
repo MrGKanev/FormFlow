@@ -9,6 +9,12 @@ use RuntimeException;
 
 final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface, SubmissionApprovalRepositoryInterface
 {
+    /**
+     * 0 = before versioning; 1 = search index covers notes and tags (its triggers exist).
+     * Bump when a migration needs to run once, and gate it on this number.
+     */
+    private const SCHEMA_VERSION = 1;
+
     private PDO $pdo;
 
     public function __construct(string $databasePath, private readonly string $uploadDirectory = '')
@@ -822,6 +828,7 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
                     $this->pdo->exec("CREATE VIRTUAL TABLE submissions_search USING fts5(x, tokenize = 'trigram')");
                     $this->pdo->exec('INSERT INTO submissions_search (rowid, x) SELECT id, ' . self::searchDocument('') . ' FROM submissions');
                     $this->createSearchTriggers();
+                    $this->pdo->exec('PRAGMA user_version = ' . self::SCHEMA_VERSION);
                 }
                 $this->pdo->exec('COMMIT');
             } catch (\Throwable $exception) {
@@ -832,26 +839,17 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
     }
 
     /**
-     * Current means: table present and all three triggers index notes and tags.
+     * The search index is current when the database's schema version says so.
+     * `PRAGMA user_version` is owned by this repository: it is raised inside the
+     * same BEGIN IMMEDIATE transaction that rebuilds the index, so it can never
+     * claim more than what was committed. A version above ours (a newer release
+     * wrote the file) is left alone.
      *
      * @phpstan-impure Reads database state that other processes change.
      */
     private function searchIndexIsCurrent(): bool
     {
-        $table = (bool) $this->pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions_search'")->fetchColumn();
-        if (!$table) {
-            return false;
-        }
-        $triggers = $this->pdo->query("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN ('submissions_search_ai', 'submissions_search_au', 'submissions_search_ad')")->fetchAll(PDO::FETCH_KEY_PAIR);
-        if (count($triggers) !== 3) {
-            return false;
-        }
-        foreach (['submissions_search_ai', 'submissions_search_au'] as $name) {
-            if (!str_contains((string) $triggers[$name], 'internal_notes') || !str_contains((string) $triggers[$name], 'internal_tags')) {
-                return false;
-            }
-        }
-        return true;
+        return (int) $this->pdo->query('PRAGMA user_version')->fetchColumn() >= self::SCHEMA_VERSION;
     }
 
     /** SQL expression for the searchable text of one row; $row is '' or 'new.'. */

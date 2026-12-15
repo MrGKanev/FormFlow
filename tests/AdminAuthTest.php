@@ -278,18 +278,50 @@ final class AdminAuthTest extends TestCase
         $this->assertSame(2, $rateLimiter->countRecentHitsByIp('admin_login', null, 15));
     }
 
-    public function testLockoutIsScopedPerIpHash(): void
+    public function testIpLockoutDoesNotLockOtherUsersFromAnotherIp(): void
     {
-        $hash = password_hash('correct-password', PASSWORD_DEFAULT);
-        $rateLimiter = new SqliteRateLimiter(':memory:');
-        $auth = $this->makeAuth($hash, 2, 15, $rateLimiter);
+        $users = new SqliteAdminUserRepository(':memory:');
+        $hash = password_hash('correct-password', PASSWORD_BCRYPT, ['cost' => 4]);
+        $users->create('alice', $hash);
+        $users->create('bob', $hash);
+        $auth = new AdminAuth('admin', '', new SqliteRateLimiter(':memory:'), 2, 15, $users);
 
-        $auth->attemptLogin('admin', 'wrong-password', 'ip-hash-1');
-        $auth->attemptLogin('admin', 'wrong-password', 'ip-hash-1');
+        $auth->attemptLogin('alice', 'wrong-password', 'ip-hash-1');
+        $auth->attemptLogin('alice', 'wrong-password', 'ip-hash-1');
 
-        $result = $auth->attemptLogin('admin', 'correct-password', 'ip-hash-2');
+        $this->assertSame('locked', $auth->attemptLogin('bob', 'correct-password', 'ip-hash-1'));
+        $this->assertSame('ok', $auth->attemptLogin('bob', 'correct-password', 'ip-hash-2'));
+    }
 
-        $this->assertSame('ok', $result);
+    public function testAccountLockoutAppliesAcrossIpAddresses(): void
+    {
+        $hash = password_hash('correct-password', PASSWORD_BCRYPT, ['cost' => 4]);
+        $auth = $this->makeAuth($hash, 2, 15);
+
+        $this->assertSame('invalid', $auth->attemptLogin('admin', 'wrong-password', 'ip-hash-1'));
+        $this->assertSame('invalid', $auth->attemptLogin('admin', 'wrong-password', 'ip-hash-2'));
+
+        // A third address is under its own IP limit but the account is locked.
+        $this->assertSame('locked', $auth->attemptLogin('admin', 'correct-password', 'ip-hash-3'));
+    }
+
+    public function testAccountLockoutDoesNotAffectOtherAccountsAndIgnoresCaseAndUnknownNames(): void
+    {
+        $users = new SqliteAdminUserRepository(':memory:');
+        $hash = password_hash('correct-password', PASSWORD_BCRYPT, ['cost' => 4]);
+        $users->create('alice', $hash);
+        $users->create('bob', $hash);
+        $auth = new AdminAuth('admin', '', new SqliteRateLimiter(':memory:'), 2, 15, $users);
+
+        $auth->attemptLogin('alice', 'wrong-password', 'ip-1');
+        $auth->attemptLogin('ALICE ', 'wrong-password', 'ip-2');
+        $this->assertSame('locked', $auth->attemptLogin('alice', 'correct-password', 'ip-3'));
+        $this->assertSame('ok', $auth->attemptLogin('bob', 'correct-password', 'ip-3'));
+
+        // Unknown names are locked the same way, so lockout does not reveal which accounts exist.
+        $auth->attemptLogin('ghost', 'x', 'ip-4');
+        $auth->attemptLogin('ghost', 'x', 'ip-5');
+        $this->assertSame('locked', $auth->attemptLogin('ghost', 'x', 'ip-6'));
     }
 
     public function testLoginSetsSessionFlagAndIsLoggedInReturnsTrue(): void

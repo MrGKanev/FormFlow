@@ -79,5 +79,21 @@ Raw IPs are never stored.
 Allowed origins/referer, honeypot `_website`, CAPTCHA, API key, per-IP rate limit, daily cap,
 IP blocklist, keyword filter. At most 200 blocked spam submissions are stored per form per UTC day.
 
+Two optional per-form checks (config keys or the form's admin page), both off by default:
+
+- `honeypot_field` (e.g. `nickname`): a hidden input your page adds and humans leave empty. A filled value is
+  accepted silently and logged as `blocked_honeypot`, like `_website`. The field is never stored or mailed.
+- `min_fill_seconds` (1-600): your page adds a hidden `_ts` input holding the unix time (seconds) when the form
+  was shown, e.g. `<input type="hidden" name="_ts" id="ts">` with `ts.value = Math.floor(Date.now()/1000)`.
+  A missing or malformed `_ts` is treated as a bot (silent, `blocked_spam`); a stamp younger than the minimum
+  (or ahead of the server clock) gets a visible 422 so a fast human can retry. `_ts` is client-supplied and
+  can be forged, so this only deters bots that submit instantly; keep it with CAPTCHA, not instead of it.
+
+**Admin login:** attempts are limited per client IP and also per username (case-insensitive, unknown names
+included), using the same maximum and window from Settings. Once an account reaches the limit it is locked from
+every address until the window passes, so someone who knows the username can keep it locked; the per-IP limit
+bounds how fast. Changing the admin password (Settings or recovery token) ends the current session and issues a
+new session id.
+
 **Reverse proxy:** IP checks use `REMOTE_ADDR`. Behind Cloudflare/nginx set up `real_ip` or list
 `trusted_proxies` in `config/security.php`; forwarded headers are only read from trusted proxies.

@@ -107,6 +107,8 @@ final class AdminFormService
             'captcha_provider' => $config['captcha_provider'],
             'require_api_key' => !empty($config['require_api_key']) ? '1' : '',
             'blocked_patterns' => implode(PHP_EOL, $config['blocked_patterns'] ?? []),
+            'honeypot_field' => $config['honeypot_field'] ?? '',
+            'min_fill_seconds' => (string) ($config['min_fill_seconds'] ?? 0),
             'upload_max_file_size_mb' => (string) $config['uploads']['max_file_size_mb'],
             'upload_max_files' => (string) $config['uploads']['max_files'],
             'upload_allowed_extensions' => implode(PHP_EOL, $config['uploads']['allowed_extensions']),

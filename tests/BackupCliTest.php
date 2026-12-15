@@ -92,6 +92,23 @@ final class BackupCliTest extends TestCase
         self::assertSame(2, (new PDO('sqlite:' . $database))->query('SELECT count(*) FROM submissions')->fetchColumn());
     }
 
+    public function testVerifyCommandReportsNewestBackupAndExitsNonZeroWithoutOne(): void
+    {
+        $directory = $this->directory . '/backups';
+        mkdir($directory, 0700);
+        $missing = $this->runCli(['backup:verify', '--directory=' . $directory]);
+        self::assertSame(1, $missing['exit']);
+        self::assertFalse(json_decode($missing['output'], true, flags: JSON_THROW_ON_ERROR)['ok']);
+
+        self::assertSame(0, $this->runCli(['backup:scheduled', '--directory=' . $directory])['exit']);
+        $verified = $this->runCli(['backup:verify', '--directory=' . $directory]);
+        self::assertSame(0, $verified['exit'], $verified['error']);
+        $result = json_decode($verified['output'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertTrue($result['ok']);
+        self::assertSame('ok', $result['integrity']);
+        self::assertArrayHasKey('submissions', $result['tables']);
+    }
+
     public function testScheduledBackupIsVerifiedAndDoesNotRunTwiceWithinADay(): void
     {
         $directory = $this->directory . '/backups';
