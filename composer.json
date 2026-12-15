@@ -20,7 +20,8 @@
   },
   "require-dev": {
     "phpunit/phpunit": "^13.5",
-    "phpstan/phpstan": "^2"
+    "phpstan/phpstan": "^2",
+    "infection/infection": "^0.35.16"
   },
   "autoload": {
     "psr-4": {
@@ -35,6 +36,7 @@
   "scripts": {
     "analyse": "phpstan analyse --memory-limit=512M",
     "test": "phpunit",
+    "mutation": "infection --threads=4 --show-mutations --only-covered",
     "check": [
       "@analyse",
       "@test"
@@ -43,6 +45,9 @@
   "config": {
     "platform": {
       "php": "8.4.1"
+    },
+    "allow-plugins": {
+      "infection/extension-installer": false
     }
   }
 }

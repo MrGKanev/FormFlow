@@ -6,6 +6,7 @@
 /storage/*.sqlite-wal
 /.phpunit.result.cache
 /storage/phpstan
+/storage/infection
 .DS_Store
 
 /storage/runtime/

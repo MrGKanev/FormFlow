@@ -5,6 +5,7 @@ composer install
 composer validate --strict
 vendor/bin/phpunit
 composer analyse          # PHPStan level 6
+composer mutation         # Infection mutation testing; needs PCOV or Xdebug, also a manual CI job
 ```
 
 Docker smoke test (CI runs it too):
