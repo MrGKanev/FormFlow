@@ -30,10 +30,10 @@ final class ExportVersions
         ksort($checksums);
         $id = hash('sha256', json_encode($checksums, JSON_THROW_ON_ERROR));
         $directory = $this->directory($formId);
-        $manifestPath = ExportFiles::path($directory . '/' . $id, 'manifest.json');
+        $manifestPath = ExportFiles::path($directory . '/' . $id, 'manifest.json', $this->root);
         if ($this->manifest($manifestPath, $id) === null) {
             foreach ($files as $filename => $path) {
-                ExportFiles::copy($path, ExportFiles::path($directory . '/' . $id . '/files', $filename));
+                ExportFiles::copy($path, ExportFiles::path($directory . '/' . $id . '/files', $filename, $this->root));
             }
             // Publish the manifest last: interrupted versions are never listed as complete.
             ExportFiles::write($manifestPath, json_encode(['id' => $id, 'created_at' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'), 'files' => $checksums], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
@@ -86,7 +86,7 @@ final class ExportVersions
     private function directory(string $formId): string
     {
         $directory = $this->root . '/storage/export-versions/' . hash('sha256', $formId);
-        ExportFiles::directory($directory);
+        ExportFiles::directory($directory, $this->root);
         return $directory;
     }
 

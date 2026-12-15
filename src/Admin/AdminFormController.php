@@ -95,6 +95,10 @@ final class AdminFormController
             return $this->htmlResponse(405, '<h1>Method not allowed</h1>');
         }
 
+        if (!isset($this->forms[$formId])) {
+            return $this->htmlResponse(404, '<h1>Form not found</h1>');
+        }
+
         if (!$this->verifyCsrfToken()) {
             return $this->htmlResponse(419, '<h1>Invalid CSRF token.</h1>');
         }

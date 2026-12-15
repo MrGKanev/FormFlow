@@ -9,6 +9,14 @@ use InvalidArgumentException;
 
 final class AdminConfigTransferService
 {
+    /** Credentials never leave the server in an export; imports keep the current values. */
+    private const SECRET_SETTINGS = [
+        'mailer_dsn', 'smtp_password', 'turnstile_secret', 'hcaptcha_secret', 'recaptcha_secret',
+        'friendly_captcha_api_key', 'discord_webhook_url', 'slack_webhook_url', 'generic_webhook_url',
+        'telegram_bot_token', 'ip_hash_secret', 'admin_totp_secret', 'recovery_token_hash',
+        'recovery_token_expires_at',
+    ];
+
     public function __construct(private readonly AdminSettingsService $settingsService)
     {
     }
@@ -21,8 +29,12 @@ final class AdminConfigTransferService
      */
     public function exportData(array $settings, array $forms, array $security): array
     {
+        foreach ($forms as $formId => $config) {
+            unset($forms[$formId]['notification_overrides']);
+        }
+
         return [
-            'settings' => $settings,
+            'settings' => array_diff_key($settings, array_flip(self::SECRET_SETTINGS)),
             'forms' => $forms,
             'security' => $security,
         ];

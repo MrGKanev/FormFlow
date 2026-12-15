@@ -446,4 +446,174 @@ final class SqliteSubmissionRepositoryTest extends TestCase
             rmdir($root);
         }
     }
+    public function testInternalNotesAndTagsArePersistedAndOverwritten(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $id = $repository->create('contact', ['name' => 'Ada'], null);
+        self::assertNull($repository->find($id)['internal_notes']);
+
+        $repository->updateInternalNotes($id, 'Call back', ['lead', 'ünïcode']);
+        $row = $repository->find($id);
+        self::assertSame('Call back', $row['internal_notes']);
+        self::assertSame(['lead', 'ünïcode'], json_decode($row['internal_tags'], true));
+        self::assertStringContainsString('ünïcode', $row['internal_tags'], 'Unicode must not be escaped.');
+
+        $repository->updateInternalNotes($id, '', []);
+        self::assertSame('', $repository->find($id)['internal_notes']);
+        self::assertSame([], json_decode($repository->find($id)['internal_tags'], true));
+    }
+
+    public function testNotesDoNotLeakIntoPayloadAndOtherSubmissionsAreUntouched(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $first = $repository->create('contact', ['name' => 'Ada'], null);
+        $second = $repository->create('contact', ['name' => 'Bob'], null);
+
+        $repository->updateInternalNotes($first, 'secret note', ['vip']);
+
+        self::assertSame(['name' => 'Ada'], json_decode($repository->find($first)['payload'], true));
+        self::assertNull($repository->find($second)['internal_notes']);
+        self::assertNull($repository->find($second)['internal_tags']);
+    }
+
+    public function testSearchFindsSubmissionsByNotesAndTags(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $first = $repository->create('contact', ['name' => 'Ada'], null);
+        $repository->create('contact', ['name' => 'Bob'], null);
+        $repository->updateInternalNotes($first, 'Needs follow-up next week', ['priority']);
+
+        self::assertSame(1, $repository->count(null, null, 'follow-up'));
+        self::assertSame(1, $repository->count(null, null, 'priority'));
+        self::assertSame(1, $repository->count(null, null, 'Ada'));
+        self::assertSame(0, $repository->count(null, null, 'nothing-matches'));
+    }
+
+    public function testSearchTreatsLikeWildcardsAsLiteralText(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $percent = $repository->create('contact', ['message' => '50% discount'], null);
+        $repository->create('contact', ['message' => '505 discount'], null);
+        $underscore = $repository->create('contact', ['message' => 'a_b'], null);
+        $repository->create('contact', ['message' => 'axb'], null);
+        $noted = $repository->create('contact', ['message' => 'plain'], null);
+        $repository->updateInternalNotes($noted, '100% done', ['a_b-tag']);
+        $repository->updateInternalNotes($repository->create('contact', ['message' => 'other'], null), '1000 done', ['axb-tag']);
+
+        self::assertSame(1, $repository->count(null, null, '50%'));
+        self::assertSame([$percent], array_map(static fn (array $row): int => (int) $row['id'], $repository->findPaginated(null, null, 1, 20, '50% d')));
+        self::assertSame(2, $repository->count(null, null, 'a_b'));
+        self::assertContains($underscore, array_map(static fn (array $row): int => (int) $row['id'], $repository->findPaginated(null, null, 1, 20, 'a_b')));
+        self::assertSame(1, $repository->count(null, null, '100%'));
+        self::assertSame(0, $repository->count(null, null, '\\'));
+    }
+
+    public function testNotesColumnsAreAddedToLegacyDatabases(): void
+    {
+        $path = sys_get_temp_dir() . '/formflow-legacy-' . bin2hex(random_bytes(6)) . '.sqlite';
+        $legacy = new PDO('sqlite:' . $path);
+        $legacy->exec('CREATE TABLE submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, form_id TEXT NOT NULL, payload TEXT NOT NULL, ip_hash TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, sent_at TEXT, error_message TEXT)');
+        $legacy->exec("INSERT INTO submissions (form_id, payload, status, created_at) VALUES ('contact', '{\"name\":\"Old\"}', 'sent', '2026-01-01T00:00:00+00:00')");
+        unset($legacy);
+
+        try {
+            $repository = new SqliteSubmissionRepository($path);
+            self::assertNull($repository->find(1)['internal_notes']);
+            $repository->updateInternalNotes(1, 'migrated', ['legacy']);
+            self::assertSame('migrated', $repository->find(1)['internal_notes']);
+            self::assertSame(1, $repository->count(null, null, 'legacy'));
+        } finally {
+            unset($repository);
+            foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
+                is_file($file) && unlink($file);
+            }
+        }
+    }
+
+    public function testNotesAndTagsAreIndexedAndKeptInSyncWithUpdatesAndDeletes(): void
+    {
+        $path = sys_get_temp_dir() . '/formflow-index-' . bin2hex(random_bytes(6)) . '.sqlite';
+        try {
+            $repository = new SqliteSubmissionRepository($path);
+            $inspect = new PDO('sqlite:' . $path);
+            $hits = static fn (string $term): int => (int) $inspect->query("SELECT COUNT(*) FROM submissions_search WHERE submissions_search MATCH '\"" . $term . "\"'")->fetchColumn();
+
+            $id = $repository->create('contact', ['name' => 'Ada'], null);
+            self::assertSame(0, $hits('followup'));
+            $repository->updateInternalNotes($id, 'needs followup soon', ['vip-customer']);
+            self::assertSame(1, $hits('followup'));
+            self::assertSame(1, $hits('vip-customer'));
+
+            $repository->updateInternalNotes($id, 'resolved', []);
+            self::assertSame(0, $hits('followup'));
+            self::assertSame(0, $hits('vip-customer'));
+            self::assertSame(1, $hits('resolved'));
+            self::assertSame(1, $repository->count(null, null, 'resolved'));
+
+            $repository->delete($id);
+            self::assertSame(0, $hits('resolved'));
+            self::assertSame(0, (int) $inspect->query('SELECT COUNT(*) FROM submissions_search')->fetchColumn());
+        } finally {
+            unset($repository, $inspect);
+            foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
+                is_file($file) && unlink($file);
+            }
+        }
+    }
+
+    public function testExistingIndexAndTriggersAreRebuiltWithNotesAndTagsExactlyOnce(): void
+    {
+        $path = sys_get_temp_dir() . '/formflow-reindex-' . bin2hex(random_bytes(6)) . '.sqlite';
+        try {
+            $repository = new SqliteSubmissionRepository($path);
+            $first = $repository->create('contact', ['name' => 'Ada'], null);
+            $second = $repository->create('contact', ['name' => 'Bob'], null);
+            $repository->updateInternalNotes($first, 'legacy-note text', ['legacy-tag']);
+            unset($repository);
+
+            // Reproduce a database created before notes were indexed.
+            $old = new PDO('sqlite:' . $path);
+            $old->exec('DROP TRIGGER submissions_search_ai');
+            $old->exec('DROP TRIGGER submissions_search_au');
+            $old->exec('DROP TRIGGER submissions_search_ad');
+            $old->exec('DROP TABLE submissions_search');
+            $old->exec("CREATE VIRTUAL TABLE submissions_search USING fts5(x, tokenize = 'trigram')");
+            $old->exec("INSERT INTO submissions_search (rowid, x) SELECT id, form_id || ' ' || status || ' ' || COALESCE(error_message, '') || ' ' || payload FROM submissions");
+            $old->exec("CREATE TRIGGER submissions_search_ai AFTER INSERT ON submissions BEGIN INSERT INTO submissions_search (rowid, x) VALUES (new.id, new.form_id || ' ' || new.status || ' ' || COALESCE(new.error_message, '') || ' ' || new.payload); END");
+            $old->exec("CREATE TRIGGER submissions_search_au AFTER UPDATE ON submissions BEGIN DELETE FROM submissions_search WHERE rowid = old.id; INSERT INTO submissions_search (rowid, x) VALUES (new.id, new.form_id || ' ' || new.status || ' ' || COALESCE(new.error_message, '') || ' ' || new.payload); END");
+            $old->exec('CREATE TRIGGER submissions_search_ad AFTER DELETE ON submissions BEGIN DELETE FROM submissions_search WHERE rowid = old.id; END');
+            self::assertSame(0, (int) $old->query("SELECT COUNT(*) FROM submissions_search WHERE submissions_search MATCH '\"legacy-note\"'")->fetchColumn());
+
+            $repository = new SqliteSubmissionRepository($path);
+            new SqliteSubmissionRepository($path); // second initialization is a no-op
+
+            self::assertSame(1, (int) $old->query("SELECT COUNT(*) FROM submissions_search WHERE submissions_search MATCH '\"legacy-note\"'")->fetchColumn());
+            self::assertSame(1, (int) $old->query("SELECT COUNT(*) FROM submissions_search WHERE submissions_search MATCH '\"legacy-tag\"'")->fetchColumn());
+            self::assertSame(2, (int) $old->query('SELECT COUNT(*) FROM submissions_search')->fetchColumn());
+            self::assertSame(3, (int) $old->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'submissions_search_%'")->fetchColumn());
+            self::assertSame(1, $repository->count(null, null, 'legacy-note'));
+            $repository->updateInternalNotes($second, 'fresh-note', []);
+            self::assertSame(1, (int) $old->query("SELECT COUNT(*) FROM submissions_search WHERE submissions_search MATCH '\"fresh-note\"'")->fetchColumn());
+        } finally {
+            unset($repository, $old);
+            foreach ([$path, $path . '-wal', $path . '-shm'] as $file) {
+                is_file($file) && unlink($file);
+            }
+        }
+    }
+
+    public function testShortAndEscapedSearchTermsStillMatchNotesAndTags(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $id = $repository->create('contact', ['message' => 'plain'], null);
+        $repository->updateInternalNotes($id, 'ok 100% a_b back\\slash', ['x1']);
+        $repository->create('contact', ['message' => 'other'], null);
+
+        foreach (['ok', 'x1', '100%', 'a_b', 'back\\slash', '0% a'] as $term) {
+            self::assertSame(1, $repository->count(null, null, $term), $term);
+        }
+        foreach (['10_%', 'a%b', 'o_ 1', '%%'] as $term) {
+            self::assertSame(0, $repository->count(null, null, $term), $term);
+        }
+    }
 }

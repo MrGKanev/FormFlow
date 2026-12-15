@@ -88,7 +88,8 @@ final class MailDeliveryWorker
             $this->submissions->markSent($submissionId);
             try {
                 AutoReply::send($this->mailSender, $formId, $config, $payload);
-            } catch (Throwable) {
+            } catch (Throwable $exception) {
+                error_log(sprintf('Auto-reply failed for form "%s": %s', $formId, $exception->getMessage()));
             }
             $summary['sent']++;
         }

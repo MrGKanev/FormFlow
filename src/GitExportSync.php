@@ -31,7 +31,7 @@ final class GitExportSync
             throw new RuntimeException('Configure a repository first.');
         }
         $parent = $this->root . '/storage/export-git/' . hash('sha256', $formId . "\0" . $config['repository'] . "\0" . $config['branch']);
-        ExportFiles::directory($parent);
+        ExportFiles::directory($parent, $this->root);
         if (!is_dir($parent . '/.git')) {
             $this->git($config, ['init', $parent]);
         }
@@ -46,7 +46,7 @@ final class GitExportSync
         $relativePaths = [];
         foreach ($files as $filename => $source) {
             $relative = ($config['target_directory'] === '' ? '' : $config['target_directory'] . '/') . $filename;
-            $destination = ExportFiles::path($parent, $relative);
+            $destination = ExportFiles::path($parent, $relative, $this->root);
             ExportFiles::copy($source, $destination);
             $relativePaths[] = $relative;
         }
@@ -69,8 +69,8 @@ final class GitExportSync
     private function git(array $config, array $arguments, ?string $directory = null, bool $allowDifference = false): int
     {
         $runtime = $this->root . '/storage/runtime/export-auth';
-        ExportFiles::directory($runtime);
-        $askpass = ExportFiles::path($runtime, 'askpass');
+        ExportFiles::directory($runtime, $this->root);
+        $askpass = ExportFiles::path($runtime, 'askpass', $this->root);
         if (!is_file($askpass)) {
             ExportFiles::write($askpass, "#!/bin/sh\ncase \"\$1\" in\n*sername*) printf '%s\\n' \"\$FORMFLOW_EXPORT_USERNAME\" ;;\n*) printf '%s\\n' \"\$FORMFLOW_EXPORT_TOKEN\" ;;\nesac\n");
         }

@@ -249,7 +249,17 @@ final class MailDeliveryWorkerTest extends TestCase
         $worker = new MailDeliveryWorker(['contact' => [
             'recipient' => 'owner@example.com', 'subject' => 'Contact', 'auto_reply' => ['enabled' => true],
         ]], $mail, $repository);
-        self::assertSame(['attempted' => 2, 'sent' => 2, 'failed' => 0, 'pending' => 0, 'skipped' => 0], $worker->process());
+        $log = tempnam(sys_get_temp_dir(), 'formflow-log-');
+        self::assertNotFalse($log);
+        $previousLog = ini_set('error_log', $log);
+        try {
+            self::assertSame(['attempted' => 2, 'sent' => 2, 'failed' => 0, 'pending' => 0, 'skipped' => 0], $worker->process());
+        } finally {
+            ini_set('error_log', (string) $previousLog);
+        }
+        $logged = (string) file_get_contents($log);
+        unlink($log);
+        self::assertSame(2, substr_count($logged, 'Auto-reply failed for form "contact": Auto reply failed'));
         foreach ([$first, $second] as $id) {
             self::assertSame('sent', $repository->find($id)['status']);
             self::assertSame(1, $repository->find($id)['mail_attempts']);

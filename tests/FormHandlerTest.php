@@ -1245,4 +1245,127 @@ final class FormHandlerTest extends TestCase
         self::assertSame('support', $repository->find(1)['form_id']);
         self::assertCount(1, $mail->sentMessages);
     }
+    public function testFieldRulesGiveNoFeedbackUntilSpamCaptchaAndRateLimitPass(): void
+    {
+        $form = $this->contactForm(['field_rules' => 'topic | choice | required | 20 | Sales']);
+
+        // A failed CAPTCHA wins over validation, so bots learn nothing about the rules.
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'Wrong'];
+        $result = $this->makeHandler(['contact' => $form], turnstile: new FakeTurnstileVerifier(false))->handle('contact');
+        $this->assertSame(422, $result['status']);
+        $this->assertSame('CAPTCHA validation failed.', $result['body']['message']);
+
+        // Spam is swallowed silently even when the fields would also be invalid.
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'viagra'];
+        $spam = $this->makeHandler(['contact' => $this->contactForm(['captcha_provider' => 'none', 'blocked_patterns' => ['viagra'], 'field_rules' => 'topic | choice | required | 20 | Sales'])])->handle('contact');
+        $this->assertSame(200, $spam['status']);
+
+        // The honeypot never reaches validation.
+        $_POST = ['_website' => 'bot', 'topic' => 'Wrong'];
+        $this->assertSame(200, $this->makeHandler(['contact' => $form])->handle('contact')['status']);
+    }
+
+    public function testRateLimitIsAppliedBeforeFieldValidation(): void
+    {
+        $form = $this->contactForm([
+            'captcha_provider' => 'none',
+            'field_rules' => 'topic | choice | required | 20 | Sales',
+            'rate_limit_per_ip' => ['max' => 1, 'window_minutes' => 10],
+        ]);
+        $handler = $this->makeHandler(['contact' => $form]);
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'Sales'];
+        $this->assertSame(200, $handler->handle('contact')['status']);
+
+        $_POST['topic'] = 'Wrong';
+        $this->assertSame(429, $handler->handle('contact')['status']);
+    }
+
+    public function testInvalidSubmissionRemovesUploadsAlreadyStored(): void
+    {
+        $directory = sys_get_temp_dir() . '/formflow-rules-upload-' . bin2hex(random_bytes(6));
+        $source = tempnam(sys_get_temp_dir(), 'formflow-source-');
+        self::assertNotFalse($source);
+        file_put_contents($source, 'Plain text attachment');
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'Wrong'];
+        $_FILES = ['attachment' => ['name' => 'document.txt', 'tmp_name' => $source, 'error' => UPLOAD_ERR_OK, 'size' => filesize($source)]];
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $handler = $this->makeHandler(['contact' => $this->contactForm([
+            'captcha_provider' => 'none',
+            'uploads' => ['allowed_extensions' => ['txt']],
+            'field_rules' => 'topic | choice | required | 20 | Sales',
+        ])], repository: $repository, uploadDirectory: $directory);
+
+        try {
+            try {
+                $handler->handle('contact');
+                self::fail('The invalid choice must be rejected.');
+            } catch (InvalidArgumentException) {
+                $this->assertSame([], glob($directory . '/*') ?: []);
+                $this->assertNull($repository->find(1));
+            }
+        } finally {
+            foreach (glob($directory . '/*') ?: [] as $file) {
+                unlink($file);
+            }
+            is_dir($directory) && rmdir($directory);
+            is_file($source) && unlink($source);
+        }
+    }
+
+    public function testRequiredRuleIsSatisfiedByAnUploadedFile(): void
+    {
+        $directory = sys_get_temp_dir() . '/formflow-rules-required-' . bin2hex(random_bytes(6));
+        $source = tempnam(sys_get_temp_dir(), 'formflow-source-');
+        self::assertNotFalse($source);
+        file_put_contents($source, 'Plain text attachment');
+        $_POST = ['email' => 'ada@example.com'];
+        $_FILES = ['attachment' => ['name' => 'document.txt', 'tmp_name' => $source, 'error' => UPLOAD_ERR_OK, 'size' => filesize($source)]];
+        $handler = $this->makeHandler(['contact' => $this->contactForm([
+            'captcha_provider' => 'none',
+            'uploads' => ['allowed_extensions' => ['txt']],
+            'field_rules' => 'attachment | text | required | 100 |',
+        ])], uploadDirectory: $directory);
+
+        try {
+            $this->assertSame(200, $handler->handle('contact')['status']);
+        } finally {
+            foreach (glob($directory . '/*') ?: [] as $file) {
+                unlink($file);
+            }
+            is_dir($directory) && rmdir($directory);
+            is_file($source) && unlink($source);
+        }
+    }
+
+    public function testRoutingMatchesCaseInsensitivelyAndNoneDisablesChannels(): void
+    {
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'sales'];
+        $sender = new FakeMailSender();
+        $notifier = new FakeWebhookNotifier();
+        $handler = $this->makeHandler(['contact' => $this->contactForm([
+            'captcha_provider' => 'none',
+            'delivery_channels' => ['discord'],
+            'routing_rules' => 'topic | Sales | sales@example.com | none',
+        ])], $sender, webhookNotifier: $notifier);
+
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $this->assertSame('sales@example.com', $sender->sentMessages[0]['recipient']);
+        $this->assertSame([], $notifier->notifications[0]['channels']);
+    }
+
+    public function testUnmatchedRoutingFallsBackToFormRecipientAndChannels(): void
+    {
+        $_POST = ['email' => 'ada@example.com', 'topic' => 'Other'];
+        $sender = new FakeMailSender();
+        $notifier = new FakeWebhookNotifier();
+        $handler = $this->makeHandler(['contact' => $this->contactForm([
+            'captcha_provider' => 'none',
+            'delivery_channels' => ['discord'],
+            'routing_rules' => 'topic | Sales | sales@example.com | slack',
+        ])], $sender, webhookNotifier: $notifier);
+
+        $handler->handle('contact');
+        $this->assertSame('hello@example.com', $sender->sentMessages[0]['recipient']);
+        $this->assertSame(['discord'], $notifier->notifications[0]['channels']);
+    }
 }

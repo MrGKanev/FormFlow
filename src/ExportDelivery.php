@@ -171,7 +171,7 @@ final class ExportDelivery
         }
         $quote = static fn (string $value): string => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
         $runtime = $this->root . '/storage/runtime';
-        ExportFiles::directory($runtime);
+        ExportFiles::directory($runtime, $this->root);
         $batchFile = tempnam($runtime, 'sftp-');
         if ($batchFile === false) {
             throw new RuntimeException('Cannot create SFTP batch.');

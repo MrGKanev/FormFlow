@@ -240,13 +240,39 @@ final class AdminSettingsService
             $envUpdates['ADMIN_PASSWORD_HASH'] = password_hash((string) $settings['new_admin_password'], PASSWORD_DEFAULT);
         }
 
-        $this->writeEnvFile($envUpdates);
-        $this->writeAdminConfig($settings['login_rate_limit']);
-        $this->writeSecurityConfig(
-            $settings['blocked_ips'],
-            $settings['trusted_proxies'],
-            $settings['trusted_ip_headers']
-        );
+        // The three files are written one after another; restore the earlier ones if a later write fails.
+        $snapshots = [];
+        foreach ([$this->envPath, $this->adminConfigPath, $this->securityConfigPath] as $path) {
+            if ($path !== null) {
+                try {
+                    $target = $this->writableConfigPath($path);
+                } catch (InvalidArgumentException) {
+                    continue; // The write itself will report an unresolvable path.
+                }
+                $content = is_file($target) ? file_get_contents($target) : null;
+                $snapshots[$target] = $content === false ? null : $content;
+            }
+        }
+
+        try {
+            $this->writeEnvFile($envUpdates);
+            $this->writeAdminConfig($settings['login_rate_limit']);
+            $this->writeSecurityConfig(
+                $settings['blocked_ips'],
+                $settings['trusted_proxies'],
+                $settings['trusted_ip_headers']
+            );
+        } catch (\Throwable $exception) {
+            foreach ($snapshots as $target => $content) {
+                try {
+                    $content === null ? is_file($target) && unlink($target) : $this->atomicWrite($target, $content);
+                } catch (\Throwable $restoreFailure) {
+                    error_log('Settings rollback failed for ' . basename($target) . ': ' . $restoreFailure->getMessage());
+                }
+            }
+
+            throw $exception;
+        }
     }
 
     /**

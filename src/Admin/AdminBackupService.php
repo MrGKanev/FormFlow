@@ -38,7 +38,7 @@ final class AdminBackupService
 
     public function isSqliteDatabase(string $path): bool
     {
-        $handle = fopen($path, 'rb');
+        $handle = is_file($path) && is_readable($path) ? fopen($path, 'rb') : false;
 
         if ($handle === false) {
             return false;

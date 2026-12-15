@@ -75,8 +75,6 @@ final class FormHandler
         }
 
         $textFields = $this->extractFields($_POST);
-        FormRules::validate($textFields, FormRules::fields($config['field_rules']));
-        $destination = FormRules::destination($textFields, FormRules::routes($config['routing_rules']), $config['recipient'], $config['delivery_channels']);
         $fields = array_merge(
             $textFields,
             $this->extractUploadedFiles($_FILES, $config['uploads'])
@@ -125,6 +123,16 @@ final class FormHandler
 
                 return $rateLimitResponse;
             }
+
+            // Field rules run only for requests that already passed the origin,
+            // API key, honeypot, spam, CAPTCHA and rate-limit gates, so bots get
+            // no validation feedback. An uploaded file satisfies a rule by name.
+            $ruleFields = $textFields;
+            foreach (array_diff_key($fields, $textFields) as $name => $upload) {
+                $ruleFields[(string) $name] = $upload['original_name'];
+            }
+            FormRules::validate($ruleFields, FormRules::fields($config['field_rules']));
+            $destination = FormRules::destination($textFields, FormRules::routes($config['routing_rules']), $config['recipient'], $config['delivery_channels']);
 
             $location = !empty($config['geolocation_enabled']) ? $this->geoLocation?->lookup($this->clientIp()) : null;
             $submissionId = $this->repository->create(

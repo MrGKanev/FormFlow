@@ -8,9 +8,17 @@ use InvalidArgumentException;
 
 final class FormRules
 {
+    /** @var array<string, array<int, array<string, mixed>>> parsed rules by kind and source text */
+    private static array $parsed = [];
+
     /** @return list<array{name: string, type: string, required: bool, max: int, choices: list<string>}> */
     public static function fields(mixed $input): array
     {
+        $key = is_string($input) ? 'fields:' . $input : null;
+        if ($key !== null && isset(self::$parsed[$key])) {
+            /** @var list<array{name: string, type: string, required: bool, max: int, choices: list<string>}> */
+            return self::$parsed[$key];
+        }
         $result = [];
         foreach (self::lines($input) as $line) {
             $parts = array_map('trim', explode('|', $line));
@@ -30,12 +38,21 @@ final class FormRules
             }
             $result[$name] = ['name' => $name, 'type' => $type, 'required' => $required === 'required', 'max' => $max, 'choices' => $choices];
         }
-        return array_values($result);
+        $result = array_values($result);
+        if ($key !== null) {
+            self::remember($key, $result);
+        }
+        return $result;
     }
 
     /** @return list<array{field: string, value: string, recipient: string, channels: list<string>}> */
     public static function routes(mixed $input): array
     {
+        $key = is_string($input) ? 'routes:' . $input : null;
+        if ($key !== null && isset(self::$parsed[$key])) {
+            /** @var list<array{field: string, value: string, recipient: string, channels: list<string>}> */
+            return self::$parsed[$key];
+        }
         $result = [];
         foreach (self::lines($input) as $line) {
             $parts = array_map('trim', explode('|', $line));
@@ -52,6 +69,9 @@ final class FormRules
                 throw new InvalidArgumentException('Invalid routing rule for field: ' . $field);
             }
             $result[] = ['field' => $field, 'value' => $value, 'recipient' => $recipient, 'channels' => $channels];
+        }
+        if ($key !== null) {
+            self::remember($key, $result);
         }
         return $result;
     }
@@ -94,11 +114,46 @@ final class FormRules
     public static function destination(array $fields, array $rules, string $recipient, array $channels): array
     {
         foreach ($rules as $rule) {
-            if (($fields[$rule['field']] ?? null) === $rule['value']) {
-                return ['recipient' => $rule['recipient'] !== '' ? $rule['recipient'] : $recipient, 'channels' => $rule['channels'] === ['none'] ? [] : ($rule['channels'] !== [] ? $rule['channels'] : $channels)];
+            if (!self::matches($fields[$rule['field']] ?? null, $rule['value'])) {
+                continue;
+            }
+            $ruleChannels = $rule['channels'] === ['none'] ? [] : ($rule['channels'] !== [] ? $rule['channels'] : $channels);
+
+            return ['recipient' => $rule['recipient'] !== '' ? $rule['recipient'] : $recipient, 'channels' => $ruleChannels];
+        }
+
+        return ['recipient' => $recipient, 'channels' => $channels];
+    }
+
+    /**
+     * Matching ignores case and surrounding whitespace. A multi-select value
+     * arrives as "a, b", so any single selected option may satisfy the rule.
+     */
+    private static function matches(?string $actual, string $expected): bool
+    {
+        if ($actual === null) {
+            return false;
+        }
+        $expected = mb_strtolower(trim($expected));
+        if (mb_strtolower(trim($actual)) === $expected) {
+            return true;
+        }
+        foreach (explode(',', $actual) as $option) {
+            if (mb_strtolower(trim($option)) === $expected) {
+                return true;
             }
         }
-        return ['recipient' => $recipient, 'channels' => $channels];
+
+        return false;
+    }
+
+    /** @param array<int, array<string, mixed>> $rules */
+    private static function remember(string $key, array $rules): void
+    {
+        if (count(self::$parsed) >= 256) {
+            self::$parsed = [];
+        }
+        self::$parsed[$key] = $rules;
     }
 
     /** @return list<string> */
@@ -119,7 +174,9 @@ final class FormRules
                 throw new InvalidArgumentException('Invalid rule line.');
             }
             $line = trim($line);
-            if ($line !== '') { $lines[] = $line; }
+            if ($line !== '') {
+                $lines[] = $line;
+            }
         }
         return $lines;
     }

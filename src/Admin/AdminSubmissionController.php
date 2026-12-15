@@ -144,16 +144,11 @@ final class AdminSubmissionController
             if (!is_string($_POST['internal_notes'] ?? null) || !is_string($_POST['internal_tags'] ?? null)) {
                 return $this->htmlResponse(422, '<h1>Invalid notes or tags.</h1>');
             }
-            $notes = trim($_POST['internal_notes']);
-            $tagInput = $_POST['internal_tags'];
-            $tags = array_values(array_unique(array_filter(array_map('trim', explode(',', $tagInput)), static fn (string $tag): bool => $tag !== '')));
-            $invalid = mb_strlen($notes) > 5000 || count($tags) > 10;
-            foreach ($tags as $tag) {
-                if (mb_strlen($tag) > 40 || preg_match('/[\x00-\x1F\x7F]/', $tag)) { $invalid = true; }
-            }
-            if ($invalid) {
-                $submission['internal_notes'] = $notes;
-                $submission['internal_tags'] = json_encode($tags, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            try {
+                ['notes' => $notes, 'tags' => $tags] = \formflow\SubmissionNotes::parse($_POST['internal_notes'], $_POST['internal_tags']);
+            } catch (\InvalidArgumentException) {
+                $submission['internal_notes'] = trim($_POST['internal_notes']);
+                $submission['internal_tags'] = json_encode(array_values(array_filter(array_map('trim', explode(',', $_POST['internal_tags'])), static fn (string $tag): bool => $tag !== '')), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                 return $this->htmlResponse(422, $this->renderer->render('submission', ['submission' => $submission, 'error' => 'Use up to 10 tags of 40 characters and notes of up to 5,000 characters.'], 'Submission #' . $id));
             }
             $this->submissions->updateInternalNotes($id, $notes, $tags);

@@ -9,31 +9,48 @@ use RuntimeException;
 /** Private export files and Git checkouts never share the application working tree. */
 final class ExportFiles
 {
-    public static function directory(string $path): void
+    /**
+     * Creates $path privately. Everything above $root (a deployment `current` link, `/var` on macOS)
+     * is trusted; $root itself and every component below it must not be a symlink.
+     */
+    public static function directory(string $path, string $root): void
     {
-        $parent = dirname($path);
-        if ($parent !== $path) {
-            self::directory($parent);
+        $root = strlen($root) > 1 ? rtrim($root, '/') : $root;
+        if ($path !== $root && !str_starts_with($path, $root === '/' ? '/' : $root . '/')) {
+            throw new RuntimeException('Export path is outside its root.');
         }
-        if (is_link($path)) {
-            throw new RuntimeException('Symlinks are not allowed in export paths.');
+        if (in_array('..', explode('/', $path), true) || in_array('..', explode('/', $root), true)) {
+            throw new RuntimeException('Export path must not contain parent references.');
         }
-        if (!is_dir($path)) {
-            if (!@mkdir($path, 0700) && !is_dir($path)) {
+        if (!is_dir($root) && !@mkdir($root, 0700, true) && !is_dir($root)) {
+            throw new RuntimeException('Cannot create export directory.');
+        }
+        $current = $root;
+        foreach (explode('/', substr($path, strlen($root))) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            $current = rtrim($current, '/') . '/' . $part;
+            if (is_link($current)) {
+                throw new RuntimeException('Symlinks are not allowed in export paths.');
+            }
+            if (!is_dir($current) && !@mkdir($current, 0700) && !is_dir($current)) {
                 throw new RuntimeException('Cannot create export directory.');
             }
         }
     }
 
-    public static function path(string $root, string $relative): string
+    /** @param string|null $boundary Trust boundary for symlink checks; defaults to $root. */
+    public static function path(string $root, string $relative, ?string $boundary = null): string
     {
         ExportConfig::assertRelativePath($relative);
-        self::directory($root);
+        $boundary ??= $root;
+        self::directory($root, $boundary);
         $parts = explode('/', $relative);
         $file = array_pop($parts);
         foreach ($parts as $part) {
             $root .= '/' . $part;
-            self::directory($root);
+            self::directory($root, $boundary);
         }
         $path = $root . '/' . $file;
         if (is_link($path) || (file_exists($path) && !is_file($path))) {

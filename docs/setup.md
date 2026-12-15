@@ -22,6 +22,8 @@ password/TOTP changes force a re-login.
 Main pages: `/admin` (submissions), `/admin/analytics`, `/admin/forms`, `/admin/settings`,
 `/admin/integrations`, `/admin/delivery` (logs, replay), `/admin/system` (status),
 `/admin/users`, `/admin/audit`, `/admin/backup`, `/admin/config/export|import`.
+The configuration export never contains credentials (SMTP, CAPTCHA, webhook URLs, tokens, secrets, per-form
+overrides); importing a file keeps the values already stored on the server. Use the backup for a full copy.
 
 ## Docker
 
@@ -49,7 +51,11 @@ Recipient, `allowed_origins`, `subject`, `success_redirect`, `captcha_provider`,
 (`{{field}}` placeholders, sent only when a valid `email` exists).
 
 - **Field rules:** `name | text/email/number/choice | required/optional | max length | choices`
-- **Routing rules:** `field | exact value | recipient | channels` (first match wins; `none` disables webhooks)
+  (choices are comma separated and cannot contain `,` or `|`). Rules run only after the origin, API key,
+  honeypot, spam, CAPTCHA and rate-limit checks, so bots get no validation feedback. An uploaded file
+  satisfies a `required` rule for its field.
+- **Routing rules:** `field | value | recipient | channels` (first match wins; `none` disables webhooks).
+  Matching ignores case and surrounding spaces, and a multi-select field matches when any selected option equals the value.
 - Admin notes (5,000 chars) and tags are private: never emailed or sent to webhooks.
 - System fields (`_key`, `_website`, CAPTCHA responses, `csrf_token`) are never stored.
 

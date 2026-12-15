@@ -674,10 +674,8 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         }
 
         if ($search !== null && trim($search) !== '') {
-            $conditions[] = '(id IN (SELECT rowid FROM submissions_search WHERE x LIKE :search) OR COALESCE(internal_tags, \'\') LIKE :search_tags OR COALESCE(internal_notes, \'\') LIKE :search_notes)';
-            $params['search'] = '%' . trim($search) . '%';
-            $params['search_tags'] = $params['search'];
-            $params['search_notes'] = $params['search'];
+            $conditions[] = 'id IN (SELECT rowid FROM submissions_search WHERE x LIKE :search ESCAPE \'\\\')';
+            $params['search'] = '%' . addcslashes(trim($search), '\\%_') . '%';
         }
 
         if ($dateFrom !== null && trim($dateFrom) !== '') {
@@ -805,26 +803,24 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
     /**
      * A trigram-tokenized FTS5 table so free-text search can use an index instead of scanning
      * every row with LIKE '%term%'. Kept in sync via triggers so no repository method needs to
-     * know about it; `x` holds the concatenated searchable columns for one submission.
+     * know about it; `x` holds the concatenated searchable columns (including internal notes
+     * and tags) for one submission.
      */
     private function createSearchIndex(): void
     {
-        $exists = static fn (PDO $pdo): bool => (bool) $pdo
-            ->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions_search'")
-            ->fetchColumn();
-
-        if (!$exists($this->pdo)) {
-            // Multiple workers may initialize a legacy database together. Only
-            // one may create and populate the index; recheck under the lock.
+        if (!$this->searchIndexIsCurrent()) {
+            // Multiple workers may initialize a legacy database together. Only one may
+            // (re)build the index and its triggers; recheck under the write lock. Triggers and
+            // contents change in one transaction, so writers never see a half-migrated index.
             $this->pdo->exec('BEGIN IMMEDIATE');
             try {
-                if (!$this->pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions_search'")->fetchColumn()) {
+                if (!$this->searchIndexIsCurrent()) {
+                    foreach (['ai', 'au', 'ad'] as $suffix) {
+                        $this->pdo->exec('DROP TRIGGER IF EXISTS submissions_search_' . $suffix);
+                    }
+                    $this->pdo->exec('DROP TABLE IF EXISTS submissions_search');
                     $this->pdo->exec("CREATE VIRTUAL TABLE submissions_search USING fts5(x, tokenize = 'trigram')");
-                    $this->pdo->exec(
-                        "INSERT INTO submissions_search (rowid, x)
-                         SELECT id, form_id || ' ' || status || ' ' || COALESCE(error_message, '') || ' ' || payload
-                         FROM submissions"
-                    );
+                    $this->pdo->exec('INSERT INTO submissions_search (rowid, x) SELECT id, ' . self::searchDocument('') . ' FROM submissions');
                     $this->createSearchTriggers();
                 }
                 $this->pdo->exec('COMMIT');
@@ -833,35 +829,56 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
                 throw $exception;
             }
         }
+    }
 
-        $this->createSearchTriggers();
+    /**
+     * Current means: table present and all three triggers index notes and tags.
+     *
+     * @phpstan-impure Reads database state that other processes change.
+     */
+    private function searchIndexIsCurrent(): bool
+    {
+        $table = (bool) $this->pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions_search'")->fetchColumn();
+        if (!$table) {
+            return false;
+        }
+        $triggers = $this->pdo->query("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN ('submissions_search_ai', 'submissions_search_au', 'submissions_search_ad')")->fetchAll(PDO::FETCH_KEY_PAIR);
+        if (count($triggers) !== 3) {
+            return false;
+        }
+        foreach (['submissions_search_ai', 'submissions_search_au'] as $name) {
+            if (!str_contains((string) $triggers[$name], 'internal_notes') || !str_contains((string) $triggers[$name], 'internal_tags')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** SQL expression for the searchable text of one row; $row is '' or 'new.'. */
+    private static function searchDocument(string $row): string
+    {
+        return "{$row}form_id || ' ' || {$row}status || ' ' || COALESCE({$row}error_message, '') || ' ' || {$row}payload"
+            . " || ' ' || COALESCE({$row}internal_notes, '') || ' ' || COALESCE({$row}internal_tags, '')";
     }
 
     private function createSearchTriggers(): void
     {
+        $document = self::searchDocument('new.');
         $this->pdo->exec(
-            "CREATE TRIGGER IF NOT EXISTS submissions_search_ai AFTER INSERT ON submissions BEGIN
-                INSERT INTO submissions_search (rowid, x)
-                VALUES (
-                    new.id,
-                    new.form_id || ' ' || new.status || ' ' || COALESCE(new.error_message, '') || ' ' || new.payload
-                );
+            "CREATE TRIGGER submissions_search_ai AFTER INSERT ON submissions BEGIN
+                INSERT INTO submissions_search (rowid, x) VALUES (new.id, {$document});
             END"
         );
 
         $this->pdo->exec(
-            "CREATE TRIGGER IF NOT EXISTS submissions_search_au AFTER UPDATE ON submissions BEGIN
+            "CREATE TRIGGER submissions_search_au AFTER UPDATE ON submissions BEGIN
                 DELETE FROM submissions_search WHERE rowid = old.id;
-                INSERT INTO submissions_search (rowid, x)
-                VALUES (
-                    new.id,
-                    new.form_id || ' ' || new.status || ' ' || COALESCE(new.error_message, '') || ' ' || new.payload
-                );
+                INSERT INTO submissions_search (rowid, x) VALUES (new.id, {$document});
             END"
         );
 
         $this->pdo->exec(
-            'CREATE TRIGGER IF NOT EXISTS submissions_search_ad AFTER DELETE ON submissions BEGIN
+            'CREATE TRIGGER submissions_search_ad AFTER DELETE ON submissions BEGIN
                 DELETE FROM submissions_search WHERE rowid = old.id;
             END'
         );

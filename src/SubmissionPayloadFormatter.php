@@ -55,7 +55,7 @@ final class SubmissionPayloadFormatter
         }
 
         return $unit === 'B'
-            ? (string) $bytes . ' B'
+            ? (string) max(0, $bytes) . ' B'
             : number_format($value, 1) . ' ' . $unit;
     }
 }

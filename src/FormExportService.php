@@ -131,7 +131,7 @@ final class FormExportService
             return ['result' => 'not_due'];
         }
         $statePath = $this->statePath($formId);
-        $lockPath = ExportFiles::path(dirname($statePath), 'job.lock');
+        $lockPath = ExportFiles::path(dirname($statePath), 'job.lock', $this->root);
         $lock = fopen($lockPath, 'c');
         if ($lock === false) {
             throw new RuntimeException('Cannot open export lock.');
@@ -180,12 +180,12 @@ final class FormExportService
                 }
                 $paths = [];
                 foreach ($outputs as $output) {
-                    $paths[$output['filename']] = ExportFiles::path($this->root . '/storage/exports/' . hash('sha256', $formId), $output['filename']);
+                    $paths[$output['filename']] = ExportFiles::path($this->root . '/storage/exports/' . hash('sha256', $formId), $output['filename'], $this->root);
                 }
                 $delta = null;
                 $batch = null;
                 if ($config['mode'] === 'incremental') {
-                    $delta = new IncrementalExport(ExportFiles::path(dirname($statePath), 'incremental.sqlite'));
+                    $delta = new IncrementalExport(ExportFiles::path(dirname($statePath), 'incremental.sqlite', $this->root));
                     $batch = $delta->prepare($this->entries($formId, $config), $configHash, $changes, $previousMode !== 'incremental');
                     $changes = $batch['revisions'];
                     $state['cursor'] = $batch['cursor'];
@@ -370,6 +370,6 @@ final class FormExportService
 
     private function statePath(string $formId): string
     {
-        return ExportFiles::path($this->root . '/storage/runtime/exports/' . hash('sha256', $formId), 'state.json');
+        return ExportFiles::path($this->root . '/storage/runtime/exports/' . hash('sha256', $formId), 'state.json', $this->root);
     }
 }
