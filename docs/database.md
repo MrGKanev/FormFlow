@@ -41,6 +41,14 @@ Indexes:
 - `idx_submissions_created_at (created_at)`
 - `idx_submissions_form_status_created_at (form_id, status, created_at)`
 
+### `submission_history`
+
+One row per admin action on a submission: `id`, `submission_id` (foreign key to `submissions`, `ON DELETE CASCADE`),
+`actor` (admin username), `event`, `detail` (never the note text), `created_at`. Index
+`idx_submission_history_submission(submission_id, id)`. Written by the admin controller for notes or tags saved,
+review, publication approval, status change after resend and bulk tag changes; automatic status changes by the mail
+worker are not recorded. Shown on the submission detail page.
+
 ### `form_export_changes`
 
 Primary key `form_id`; integer counters `revision`, `create_revision`, `approval_revision`,
@@ -70,7 +78,7 @@ of these `submissions` columns:
 form_id, status, error_message, payload, internal_notes, internal_tags
 ```
 
-(`error_message`, `internal_notes` and `internal_tags` are wrapped in `COALESCE(..., '')`.) Admin search
+(`error_message`, `internal_notes` and `internal_tags` are wrapped in `COALESCE(..., '')`.) The admin tag filter narrows candidates through this index and then checks the exact tag with `json_each` on `internal_tags`. Admin search
 uses `id IN (SELECT rowid FROM submissions_search WHERE x LIKE :search ESCAPE '\')` with `%`, `_` and `\` escaped,
 so it is a case-insensitive substring match served by the trigram index (terms shorter than three characters
 are not accelerated by the index).
@@ -95,16 +103,18 @@ touches the database (`SqliteSubmissionRepository::createSchema`):
    (`mail_attempts = 1` for `sent`/`failed`, `mail_retryable = 0` for `sent`) only when those columns were just added,
    then `COMMIT` (or `ROLLBACK` and rethrow).
 3. `CREATE INDEX IF NOT EXISTS` for the five submission indexes.
-4. `createSearchIndex()`: `searchIndexIsCurrent()` checks that the table and all three triggers exist and that the
-   insert and update triggers mention `internal_notes` and `internal_tags`. If not, it takes `BEGIN IMMEDIATE`,
+4. `createSearchIndex()`: `searchIndexIsCurrent()` compares `PRAGMA user_version` with `SCHEMA_VERSION` (currently 1;
+   a higher stored value is left alone). If the database is older, it takes `BEGIN IMMEDIATE`,
    re-checks, then drops the three triggers and the table, recreates the FTS5 table, backfills it from
-   `submissions` and recreates the triggers, all in one transaction. A database from before notes/tags were
-   indexed is therefore rebuilt automatically on the next start; large tables make that first start slower.
-5. `createExportChangeTracking()`: `CREATE TABLE/TRIGGER IF NOT EXISTS` for `form_export_changes` and its triggers.
+   `submissions` and recreates the triggers, and sets `user_version`, all in one transaction. A database from before
+   notes/tags were indexed (version 0) is therefore rebuilt once on the next start and then stamped; large tables make
+   that first start slower. Parallel starters wait on the write lock and skip the rebuild.
+5. `submission_history` and its index are created with `CREATE ... IF NOT EXISTS`.
+6. `createExportChangeTracking()`: `CREATE TABLE/TRIGGER IF NOT EXISTS` for `form_export_changes` and its triggers.
 
 The other repositories use `CREATE TABLE IF NOT EXISTS` and, where columns were added later
 (`admin_users.totp_secret`, `webhook_deliveries` extra columns), a `PRAGMA table_info` check followed by
 `ALTER TABLE ... ADD COLUMN` without an explicit transaction.
 
-There are no down-migrations or version numbers. Take a backup before upgrading the application
+There are no down-migrations, and only the search index is tracked by `user_version`. Take a backup before upgrading the application
 ([operations.md](operations.md#backups)).

@@ -67,7 +67,7 @@ Order matters; each gate runs before more expensive ones:
 1. Form exists (404), method is POST (405).
 2. Origin / Referer against `allowed_origins`.
 3. API key (`_key`), checked before any rate-limit accounting.
-4. Honeypot `_website`: logged as `blocked_honeypot` (subject to a blocked-log budget) and answered with a fake success.
+4. Honeypot `_website`, plus the optional per-form `honeypot_field`: logged as `blocked_honeypot` (subject to a blocked-log budget) and answered with a fake success. With the optional `min_fill_seconds`, the hidden `_ts` stamp is checked next: a missing or malformed stamp is logged as `blocked_spam` with the same fake success, while a valid but too recent (or future) stamp gets a visible 422 so a human with a skewed clock is not silently dropped. `_ts` is client-supplied, so this only deters naive bots.
 5. Text fields (max 100 fields, 10000 characters each) and uploads (size, count, extension and MIME checks).
 6. `email` field syntax, keyword filter (`blocked_patterns`, status `blocked_spam`).
 7. CAPTCHA (`turnstile`, `hcaptcha`, `recaptcha`, `friendlycaptcha`, or `none`).
@@ -85,7 +85,8 @@ deferred (queue mode), otherwise `received`. Only a keyed hash of the IP is stor
 
 - **Sync mode** (`MAIL_DELIVERY_MODE` unset or not `queue`): the handler sends immediately, marks `sent`, or marks `failed` and returns a 500. An auto-reply is attempted after success; its failure is only logged.
 - **Queue mode:** the handler answers "Submission accepted." and `MailDeliveryWorker` delivers later. `process()` selects due `pending_mail` and `failed` rows (`findDueMail`), claims each one atomically (`claimMail`, which also honours a 900 s stale lock), sends, then marks `sent` or `failed` with a jittered exponential delay. After `MAIL_MAX_ATTEMPTS` the row stays `failed` and is no longer retryable until `retryFailed()` (`mail:retry-failed`) starts a new budget.
-- Webhook notifications are fired by `FormHandler` after storage; in queue mode they persist in `webhook_deliveries` and are retried by `webhooks:retry`.
+- Notification subjects and the auto-reply are rendered by `MessageTemplates` (`{{field}}` placeholders, per-form `default_language` and `translations`, language taken from the `language`, `lang` or `locale` field with fallback to the default language and then the base text). Admin resend uses the same templates.
+- Webhook notifications are fired by `FormHandler` after storage; when `WEBHOOK_SIGNING_SECRET` is set each request carries `X-FormFlow-Timestamp` and `X-FormFlow-Signature` ([webhooks.md](webhooks.md)); in queue mode they persist in `webhook_deliveries` and are retried by `webhooks:retry`.
 
 ### 5. Export (`FormExportService`)
 
