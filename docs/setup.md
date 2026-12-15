@@ -57,6 +57,12 @@ Recipient, `allowed_origins`, `subject`, `success_redirect`, `captcha_provider`,
 - **Routing rules:** `field | value | recipient | channels` (first match wins; `none` disables webhooks).
   Matching ignores case and surrounding spaces, and a multi-select field matches when any selected option equals the value.
 - Admin notes (5,000 chars) and tags are private: never emailed or sent to webhooks.
+- The submissions list filters by exact tag (`tag=`) and bulk-adds or removes one tag; each submission page
+  shows a history of who changed its status, approval, notes or tags (note text itself is never copied there).
+- **Translations:** the notification subject and the auto-reply support `{{field}}` placeholders (plain text,
+  nothing is evaluated) and per-language texts. Set a default language and a JSON object such as
+  `{"de": {"subject": "...", "auto_reply_subject": "...", "auto_reply_body": "..."}}`. The visitor's language comes from
+  a `language`, `lang` or `locale` field; each text falls back to the default language, then to the base text.
 - System fields (`_key`, `_website`, CAPTCHA responses, `csrf_token`) are never stored.
 
 ## Global configuration

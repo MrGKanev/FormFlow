@@ -7,6 +7,7 @@ namespace formflow\Admin;
 use formflow\MailSenderInterface;
 use formflow\MailRetryRepositoryInterface;
 use formflow\MailRetryPolicy;
+use formflow\MessageTemplates;
 use formflow\SubmissionPayloadFormatter;
 use formflow\SubmissionRepositoryInterface;
 use Throwable;
@@ -104,7 +105,7 @@ final class AdminSubmissionService
         try {
             $this->mailSender->send(
                 $recipient,
-                (string) ($config['subject'] ?? 'New form submission'),
+                MessageTemplates::notificationSubject((string) $claimed['form_id'], $config, $payload),
                 SubmissionPayloadFormatter::displayFields($payload)
             );
 

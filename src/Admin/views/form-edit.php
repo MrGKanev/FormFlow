@@ -139,6 +139,9 @@ $globalStatus = static fn (string $key): string => (string) ($integrationSetting
             <div class="form-grid">
                 <label class="span-2"><span>Reply subject</span><input type="text" name="auto_reply_subject" maxlength="180" value="<?= $value('auto_reply_subject') ?>"></label>
                 <label class="span-2"><span>Reply message</span><textarea name="auto_reply_body" rows="6"><?= $value('auto_reply_body') ?></textarea></label>
+                <label><span>Default language (fallback)</span><input type="text" name="default_language" maxlength="20" placeholder="en" value="<?= $value('default_language') ?>"></label>
+                <label class="span-2"><span>Translations (JSON, optional)</span><textarea name="translations_json" rows="8" spellcheck="false" placeholder='{"de": {"subject": "Neue Nachricht von {{name}}", "auto_reply_subject": "Danke", "auto_reply_body": "Hallo {{name}}"}}'><?= $value('translations_json') ?></textarea></label>
+                <p class="muted span-2">Visitors choose a language with a <code>language</code>, <code>lang</code> or <code>locale</code> form field. Missing texts fall back to the default language, then to the texts above. Placeholders such as <code>{{name}}</code> are plain text substitutions.</p>
             </div>
         </fieldset>
         <fieldset class="field-picker span-2">

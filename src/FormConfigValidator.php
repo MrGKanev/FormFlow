@@ -29,7 +29,9 @@ use InvalidArgumentException;
  *     notification_overrides?: array<string, string>,
  *     blocked_patterns?: list<string>,
  *     honeypot_field?: string,
- *     min_fill_seconds?: int
+ *     min_fill_seconds?: int,
+ *     default_language?: string,
+ *     translations?: array<string, array<string, string>>
  * }
  */
 final class FormConfigValidator
@@ -117,6 +119,7 @@ final class FormConfigValidator
         self::applySpamChecks($config, $input);
 
         $config['auto_reply'] = self::autoReplyFromAdminInput($input);
+        $config = self::withTranslations($config, $input['default_language'] ?? '', self::decodeTranslations($input['translations_json'] ?? ''));
         $config['export'] = ExportConfig::normalize(null);
 
         return [$formId, $config];
@@ -200,6 +203,7 @@ final class FormConfigValidator
         }
 
         $normalized['auto_reply'] = self::autoReplyFromConfig($config['auto_reply'] ?? []);
+        $normalized = self::withTranslations($normalized, $config['default_language'] ?? '', $config['translations'] ?? []);
         $normalized['export'] = ExportConfig::normalize($config['export'] ?? null);
 
         return $normalized;
@@ -224,6 +228,72 @@ final class FormConfigValidator
         if ($minimum > 0) {
             $target['min_fill_seconds'] = $minimum;
         }
+    }
+
+    /** @return array<mixed> */
+    private static function decodeTranslations(mixed $json): array
+    {
+        if (!is_string($json) || trim($json) === '') {
+            return [];
+        }
+        $decoded = json_decode($json, true);
+        if (!is_array($decoded)) {
+            throw new InvalidArgumentException('Translations must be a JSON object of language codes.');
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    private static function withTranslations(array $config, mixed $defaultLanguage, mixed $translations): array
+    {
+        $default = '';
+        if (is_string($defaultLanguage) && trim($defaultLanguage) !== '') {
+            $default = MessageTemplates::normalizeLanguage($defaultLanguage)
+                ?? throw new InvalidArgumentException('Default language must be a language code such as "en" or "pt-br".');
+        }
+        if (!is_array($translations) || count($translations) > 10) {
+            throw new InvalidArgumentException('Use up to 10 translations.');
+        }
+
+        $normalized = [];
+        foreach ($translations as $language => $texts) {
+            $code = MessageTemplates::normalizeLanguage((string) $language)
+                ?? throw new InvalidArgumentException('Translation languages must be codes such as "en" or "pt-br".');
+            if (!is_array($texts) || isset($normalized[$code])) {
+                throw new InvalidArgumentException('Each translation must be an object of texts, once per language.');
+            }
+            $entry = [];
+            foreach (MessageTemplates::FIELDS as $field) {
+                $text = $texts[$field] ?? '';
+                if (!is_string($text)) {
+                    throw new InvalidArgumentException('Translation texts must be strings.');
+                }
+                $text = trim($text);
+                $isSubject = $field !== 'auto_reply_body';
+                if (mb_strlen($text) > ($isSubject ? 180 : 10000) || ($isSubject && preg_match('/[\x00-\x1F\x7F]/', $text) === 1)) {
+                    throw new InvalidArgumentException('Translation subjects must be one line of up to 180 characters and messages up to 10,000.');
+                }
+                if ($text !== '') {
+                    $entry[$field] = $text;
+                }
+            }
+            if ($entry !== []) {
+                $normalized[$code] = $entry;
+            }
+        }
+
+        if ($default !== '') {
+            $config['default_language'] = $default;
+        }
+        if ($normalized !== []) {
+            $config['translations'] = $normalized;
+        }
+
+        return $config;
     }
 
     private static function rulesText(mixed $value, bool $routing): string

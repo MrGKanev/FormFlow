@@ -122,6 +122,10 @@ final class AdminFormService
             'auto_reply_enabled' => !empty($config['auto_reply']['enabled']) ? '1' : '',
             'auto_reply_subject' => $config['auto_reply']['subject'],
             'auto_reply_body' => $config['auto_reply']['body'],
+            'default_language' => (string) ($config['default_language'] ?? ''),
+            'translations_json' => isset($config['translations'])
+                ? json_encode($config['translations'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
+                : '',
         ];
     }
 }

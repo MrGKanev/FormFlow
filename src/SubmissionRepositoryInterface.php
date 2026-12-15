@@ -52,7 +52,8 @@ interface SubmissionRepositoryInterface
         int $perPage,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): array;
 
     /** @return list<array<string, mixed>> */
@@ -61,7 +62,8 @@ interface SubmissionRepositoryInterface
         ?string $status,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): array;
 
     /** @return iterable<array<string, mixed>> */
@@ -70,7 +72,8 @@ interface SubmissionRepositoryInterface
         ?string $status,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): iterable;
 
     /**
@@ -101,7 +104,8 @@ interface SubmissionRepositoryInterface
         ?string $status,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): int;
 
     public function oldestCreatedAtByStatus(string $status): ?string;

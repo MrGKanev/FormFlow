@@ -48,23 +48,48 @@ final class ExportDeliveryTest extends TestCase
         return ['type' => 's3', 'endpoint' => 'https://' . $host, 'bucket' => 'public-data', 'region' => 'us-east-1', 'directory' => 'catalog', 'access_key_env' => 'FORMFLOW_EXPORT_TEST_ACCESS', 'secret_key_env' => 'FORMFLOW_EXPORT_TEST_SECRET'];
     }
 
-    public function testS3StreamsOnlyExportFileWithNativeSignatureAndStrictTls(): void
+    public function testS3StreamsOnlyExportFileWithSigV4HeadersAndStrictTls(): void
     {
         $called = 0;
         $delivery = new ExportDelivery($this->root, function (string $url, string $body, array $headers, array $options) use (&$called): array {
             $called++;
+            $hash = hash_file('sha256', $this->files['entries.json']);
             self::assertSame('https://storage.example.com/public-data/catalog/entries.json', $url);
             self::assertSame('PUT', $options[CURLOPT_CUSTOMREQUEST]);
-            self::assertSame('aws:amz:us-east-1:s3', $options[CURLOPT_AWS_SIGV4]);
-            self::assertSame('example-access:example-secret', $options[CURLOPT_USERPWD]);
+            self::assertArrayNotHasKey(CURLOPT_USERPWD, $options, 'Credentials must not be handed to cURL.');
+            self::assertArrayNotHasKey(CURLOPT_AWS_SIGV4, $options, 'Signing is done in PHP, not by libcurl.');
             self::assertTrue($options[CURLOPT_SSL_VERIFYPEER]);
             self::assertFalse($options[CURLOPT_FOLLOWLOCATION]);
-            self::assertContains('x-amz-content-sha256: ' . hash_file('sha256', $this->files['entries.json']), $headers);
+            self::assertContains('x-amz-content-sha256: ' . $hash, $headers);
+            self::assertContains('x-amz-date: 20130524T000000Z', $headers);
+            self::assertContains('Host: storage.example.com', $headers);
+            $expected = \formflow\AwsSigV4::authorization('PUT', '/public-data/catalog/entries.json', [
+                'host' => 'storage.example.com', 'x-amz-content-sha256' => $hash, 'x-amz-date' => '20130524T000000Z',
+            ], $hash, 'us-east-1', 's3', 'example-access', 'example-secret', 1369353600);
+            self::assertContains('Authorization: ' . $expected, $headers);
+            self::assertStringNotContainsString('example-secret', implode("\n", $headers));
             self::assertSame('{"name":"Public"}', stream_get_contents($options[CURLOPT_INFILE]));
             return ['statusCode' => 200, 'body' => '', 'error' => ''];
-        });
+        }, now: static fn (): int => 1369353600);
         self::assertTrue($delivery->deliver('directory', $this->s3(), $this->files, 1));
         self::assertSame(1, $called);
+    }
+
+    public function testS3SignsNonDefaultPortAndSessionToken(): void
+    {
+        $target = ['endpoint' => 'https://minio.example.com:9000', 'directory' => 'a/c', 'session_token_env' => 'FORMFLOW_EXPORT_TEST_TOKEN'] + $this->s3();
+        $seen = null;
+        $delivery = new ExportDelivery($this->root, function (string $url, string $body, array $headers) use (&$seen): array {
+            $seen = [$url, $headers];
+            return ['statusCode' => 200, 'body' => '', 'error' => ''];
+        }, now: static fn (): int => 1369353600);
+
+        $delivery->deliver('directory', $target, $this->files, 1);
+
+        self::assertSame('https://minio.example.com:9000/public-data/a/c/entries.json', $seen[0]);
+        self::assertContains('Host: minio.example.com:9000', $seen[1]);
+        self::assertContains('x-amz-security-token: example-token', $seen[1]);
+        self::assertNotEmpty(preg_grep('~SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token,~', $seen[1]));
     }
 
     public function testSftpUsesKnownHostsAndAtomicRemoteRename(): void
@@ -195,7 +220,9 @@ final class ExportDeliveryTest extends TestCase
             $delivery = new ExportDelivery($this->root, function (string $url, string $body, array $headers, array $options) use ($status, &$calls): array {
                 $calls++;
                 self::assertSame('HEAD', $options[CURLOPT_CUSTOMREQUEST]);
-                self::assertSame('example-access:example-secret', $options[CURLOPT_USERPWD]);
+                self::assertArrayNotHasKey(CURLOPT_USERPWD, $options);
+                self::assertNotEmpty(preg_grep('~^Authorization: AWS4-HMAC-SHA256 Credential=example-access/\d{8}/us-east-1/s3/aws4_request,SignedHeaders=host;x-amz-content-sha256;x-amz-date,Signature=[a-f0-9]{64}$~', $headers));
+                self::assertStringNotContainsString('example-secret', implode("\n", $headers));
                 return ['statusCode' => $status, 'body' => 'example-access example-secret', 'error' => 'example-secret'];
             });
             try {

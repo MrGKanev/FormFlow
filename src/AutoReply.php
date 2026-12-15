@@ -20,24 +20,14 @@ final class AutoReply
             return null;
         }
 
-        $values = [];
-        foreach (SubmissionPayloadFormatter::displayFields($fields) as $key => $value) {
-            $values[(string) $key] = (string) $value;
-        }
-        $values['form_id'] = $formId;
-
-        $render = static function (string $template) use ($values): string {
-            return (string) preg_replace_callback(
-                '/\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}/',
-                static fn (array $matches): string => $values[$matches[1]] ?? '',
-                $template
-            );
-        };
+        $values = MessageTemplates::values($formId, $fields);
+        $subject = MessageTemplates::template($config, $fields, 'auto_reply_subject', (string) ($settings['subject'] ?? 'We received your message'));
+        $body = MessageTemplates::template($config, $fields, 'auto_reply_body', (string) ($settings['body'] ?? 'Thank you. We received your message and will reply soon.'));
 
         return [
             'recipient' => trim($recipient),
-            'subject' => $render((string) ($settings['subject'] ?? 'We received your message')),
-            'body' => $render((string) ($settings['body'] ?? 'Thank you. We received your message and will reply soon.')),
+            'subject' => MessageTemplates::render($subject, $values, true),
+            'body' => MessageTemplates::render($body, $values),
         ];
     }
 

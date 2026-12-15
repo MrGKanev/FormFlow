@@ -18,6 +18,21 @@ final class AdminFormServiceTest extends TestCase
         return ['form_id' => 'contact', 'recipient' => 'owner@example.com', 'allowed_origins' => 'https://example.com'];
     }
 
+    public function testTranslationsSurviveCreateEditRoundTrip(): void
+    {
+        $forms = new SqliteFormRepository(':memory:');
+        $service = new AdminFormService([], $forms, $this->createStub(FormApiKeyRepositoryInterface::class));
+        $service->create($this->input() + ['default_language' => 'en', 'translations_json' => '{"de":{"auto_reply_body":"Hallo {{name}}"}}']);
+
+        $values = $service->valuesFromConfig('contact', $forms->all()['contact']);
+        self::assertSame('en', $values['default_language']);
+        self::assertStringContainsString('"auto_reply_body": "Hallo {{name}}"', $values['translations_json']);
+
+        // Empty strings stand for unchecked boxes in the edit form, which a browser would not submit.
+        $service->update('contact', array_filter($values, static fn (mixed $value): bool => $value !== '') + $this->input());
+        self::assertSame(['de' => ['auto_reply_body' => 'Hallo {{name}}']], $forms->all()['contact']['translations']);
+    }
+
     public function testKeyFailureRemovesNewFormAndPreservesExistingForms(): void
     {
         $forms = new SqliteFormRepository(':memory:');

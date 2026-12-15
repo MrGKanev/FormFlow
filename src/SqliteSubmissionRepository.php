@@ -7,7 +7,7 @@ namespace formflow;
 use PDO;
 use RuntimeException;
 
-final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface, SubmissionApprovalRepositoryInterface
+final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface, SubmissionApprovalRepositoryInterface, SubmissionHistoryRepositoryInterface
 {
     /**
      * 0 = before versioning; 1 = search index covers notes and tags (its triggers exist).
@@ -80,6 +80,74 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
     {
         $statement = $this->pdo->prepare('UPDATE submissions SET internal_notes = :notes, internal_tags = :tags WHERE id = :id');
         $statement->execute(['notes' => $notes, 'tags' => json_encode($tags, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'id' => $submissionId]);
+    }
+
+    public function changeTag(array $submissionIds, string $tag, bool $add): array
+    {
+        $ids = $this->validIds($submissionIds);
+        $changed = [];
+        if ($ids === []) {
+            return [];
+        }
+
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $select = $this->pdo->prepare('SELECT internal_tags FROM submissions WHERE id = :id');
+            $update = $this->pdo->prepare('UPDATE submissions SET internal_tags = :tags WHERE id = :id');
+            sort($ids);
+            foreach ($ids as $id) {
+                $select->execute(['id' => $id]);
+                $row = $select->fetch();
+                if ($row === false) {
+                    continue;
+                }
+                $decoded = json_decode((string) ($row['internal_tags'] ?? '[]'), true);
+                $current = is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
+                if ($add) {
+                    if (in_array($tag, $current, true) || count($current) >= SubmissionNotes::MAX_TAGS) {
+                        continue;
+                    }
+                    $next = [...$current, $tag];
+                } else {
+                    if (!in_array($tag, $current, true)) {
+                        continue;
+                    }
+                    $next = array_values(array_filter($current, static fn (string $existing): bool => $existing !== $tag));
+                }
+                $update->execute(['tags' => json_encode($next, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'id' => $id]);
+                $changed[] = $id;
+            }
+            $this->pdo->exec('COMMIT');
+        } catch (\Throwable $exception) {
+            $this->pdo->exec('ROLLBACK');
+            throw $exception;
+        }
+
+        return $changed;
+    }
+
+    public function recordHistory(int $submissionId, string $actor, string $event, string $detail): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO submission_history (submission_id, actor, event, detail, created_at)
+             SELECT :submission_id, :actor, :event, :detail, :created_at WHERE EXISTS (SELECT 1 FROM submissions WHERE id = :submission_id2)'
+        );
+        $statement->execute([
+            'submission_id' => $submissionId,
+            'submission_id2' => $submissionId,
+            'actor' => mb_substr($actor, 0, 120),
+            'event' => mb_substr($event, 0, 60),
+            'detail' => mb_substr($detail, 0, 500),
+            'created_at' => Clock::nowIso(),
+        ]);
+    }
+
+    public function history(int $submissionId): array
+    {
+        $statement = $this->pdo->prepare('SELECT actor, event, detail, created_at FROM submission_history WHERE submission_id = :id ORDER BY id ASC');
+        $statement->execute(['id' => $submissionId]);
+
+        return $statement->fetchAll();
     }
 
     public function claim(int $submissionId, string $expectedStatus, int $staleAfterSeconds = 900): bool
@@ -308,10 +376,11 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         int $perPage,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): array
     {
-        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo);
+        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo, $tag);
 
         $page = max(1, $page);
         $perPage = max(1, $perPage);
@@ -339,10 +408,11 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         ?string $status,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): array
     {
-        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo);
+        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo, $tag);
 
         $statement = $this->pdo->prepare(
             'SELECT * FROM submissions' . $where . '
@@ -353,9 +423,9 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         return $statement->fetchAll();
     }
 
-    public function iterateForExport(?string $formId, ?string $status, ?string $search = null, ?string $dateFrom = null, ?string $dateTo = null): iterable
+    public function iterateForExport(?string $formId, ?string $status, ?string $search = null, ?string $dateFrom = null, ?string $dateTo = null, ?string $tag = null): iterable
     {
-        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo);
+        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo, $tag);
         $statement = $this->pdo->prepare('SELECT * FROM submissions' . $where . ' ORDER BY created_at DESC, id DESC');
         $statement->execute($params);
 
@@ -618,9 +688,10 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         ?string $status,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): int {
-        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo);
+        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo, $tag);
 
         $statement = $this->pdo->prepare('SELECT COUNT(*) AS total FROM submissions' . $where);
         $statement->execute($params);
@@ -663,7 +734,8 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         ?string $status,
         ?string $search = null,
         ?string $dateFrom = null,
-        ?string $dateTo = null
+        ?string $dateTo = null,
+        ?string $tag = null
     ): array
     {
         $conditions = [];
@@ -682,6 +754,15 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         if ($search !== null && trim($search) !== '') {
             $conditions[] = 'id IN (SELECT rowid FROM submissions_search WHERE x LIKE :search ESCAPE \'\\\')';
             $params['search'] = '%' . addcslashes(trim($search), '\\%_') . '%';
+        }
+
+        if ($tag !== null && $tag !== '') {
+            // The trigram index narrows candidates; json_each makes the match exact so
+            // "urgent" never matches "urgent-later" or a note that merely mentions it.
+            $conditions[] = 'id IN (SELECT rowid FROM submissions_search WHERE x LIKE :tag_like ESCAPE \'\\\')'
+                . ' AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(internal_tags) THEN internal_tags ELSE \'[]\' END) WHERE value = :tag)';
+            $params['tag_like'] = '%' . addcslashes(json_encode($tag, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), '\\%_') . '%';
+            $params['tag'] = $tag;
         }
 
         if ($dateFrom !== null && trim($dateFrom) !== '') {
@@ -725,6 +806,22 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
 
         $this->createSearchIndex();
         $this->createExportChangeTracking();
+        $this->createHistoryTable();
+    }
+
+    private function createHistoryTable(): void
+    {
+        // IF NOT EXISTS keeps concurrent first requests safe; the cascade removes the
+        // history together with its submission (retention, GDPR deletion).
+        $this->pdo->exec('CREATE TABLE IF NOT EXISTS submission_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+            actor TEXT NOT NULL,
+            event TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT \'\',
+            created_at TEXT NOT NULL
+        )');
+        $this->pdo->exec('CREATE INDEX IF NOT EXISTS idx_submission_history_submission ON submission_history(submission_id, id)');
     }
 
     private function createExportChangeTracking(): void
