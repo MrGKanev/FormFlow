@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace formflow\Admin;
 
+use formflow\ByteSize;
 use formflow\Clock;
 use formflow\DeliveryMonitor;
 use formflow\SubmissionRepositoryInterface;
@@ -44,7 +45,7 @@ final class AdminSystemService
             'database_path' => $absoluteDatabasePath,
             'database_status' => is_file($absoluteDatabasePath) ? 'Present' : 'Missing',
             'database_boot_status' => $this->databaseWasRecreatedDuringAdminSession ? 'Recreated during session' : 'Present at request start',
-            'database_size' => is_file($absoluteDatabasePath) ? self::humanBytes(filesize($absoluteDatabasePath) ?: 0) : '0 B',
+            'database_size' => is_file($absoluteDatabasePath) ? ByteSize::human(filesize($absoluteDatabasePath) ?: 0) : '0 B',
             'storage_writable' => is_dir($storagePath) && is_writable($storagePath) ? 'Writable' : 'Check storage',
             'uploads_writable' => is_dir($this->uploadDirectory) && is_writable($this->uploadDirectory) ? 'Writable' : 'Check uploads',
             'upload_serving_policy' => $this->uploadServingPolicy(),
@@ -238,24 +239,5 @@ final class AdminSystemService
         }
 
         return (int) floor($seconds / 86400) . 'd';
-    }
-
-    private static function humanBytes(int $bytes): string
-    {
-        $units = ['B', 'KB', 'MB', 'GB'];
-        $value = (float) $bytes;
-        $unit = 'B';
-
-        foreach ($units as $unit) {
-            if ($value < 1024 || $unit === 'GB') {
-                break;
-            }
-
-            $value /= 1024;
-        }
-
-        return $unit === 'B'
-            ? (string) $bytes . ' B'
-            : number_format($value, 1) . ' ' . $unit;
     }
 }

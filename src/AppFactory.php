@@ -51,7 +51,7 @@ final class AppFactory
     {
         $databasePath = $this->databasePath();
 
-        return $databasePath === ':memory:' || is_file($databasePath);
+        return is_file($databasePath);
     }
 
     public function ipHashSecret(): string

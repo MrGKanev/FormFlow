@@ -13,6 +13,9 @@ use InvalidArgumentException;
 
 final class AdminFormController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     private readonly AdminFormService $service;
 
     /** @param array<string, array<string, mixed>> $forms */
@@ -153,24 +156,5 @@ final class AdminFormController
             'integrationSettings' => $this->settingsService->currentSettings(),
             'templates' => FormTemplateCatalog::all(),
         ], 'New form');
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals(
-            (string) ($_SESSION['csrf_token'] ?? ''),
-            (string) ($_POST['csrf_token'] ?? '')
-        );
-    }
-
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    /** @return array{status: int, body: string, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }

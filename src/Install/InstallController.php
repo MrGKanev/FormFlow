@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace formflow\Install;
 
+use formflow\AtomicFile;
 use formflow\HttpResponse;
-use InvalidArgumentException;
 use Throwable;
 
 final class InstallController
@@ -88,9 +88,9 @@ final class InstallController
         } catch (Throwable) {
             if ($adminWritten) {
                 if ($previousAdmin === null) {
-                    unlink($this->writableConfigPath($this->adminConfigPath));
+                    unlink(AtomicFile::resolve($this->adminConfigPath));
                 } else {
-                    $this->atomicWrite($this->adminConfigPath, $previousAdmin);
+                    AtomicFile::write($this->adminConfigPath, $previousAdmin);
                 }
             }
             return $this->htmlResponse(503, $this->renderForm('Unable to complete installation. Please retry.', $_POST, $checks, true));
@@ -197,7 +197,7 @@ final class InstallController
             '',
         ];
 
-        $this->atomicWrite($this->envPath, implode(PHP_EOL, $lines) . PHP_EOL);
+        AtomicFile::write($this->envPath, implode(PHP_EOL, $lines) . PHP_EOL);
     }
 
     private function addAllowedIp(): void
@@ -235,7 +235,7 @@ final class InstallController
 
         PHP;
 
-        $this->atomicWrite($this->adminConfigPath, $content);
+        AtomicFile::write($this->adminConfigPath, $content);
 
         if (function_exists('opcache_invalidate')) {
             opcache_invalidate($this->adminConfigPath, true);
@@ -272,7 +272,7 @@ final class InstallController
 
     private function isWritableTarget(string $path): bool
     {
-        $path = $this->writableConfigPath($path);
+        $path = AtomicFile::resolve($path);
 
         return is_writable(is_file($path) ? $path : dirname($path));
     }
@@ -332,51 +332,5 @@ final class InstallController
     private function htmlResponse(int $status, string $body): HttpResponse
     {
         return HttpResponse::html($status, $body);
-    }
-
-    private function writableConfigPath(string $path): string
-    {
-        for ($depth = 0; is_link($path); $depth++) {
-            if ($depth >= 16) {
-                throw new InvalidArgumentException('Config symlink chain is too long.');
-            }
-
-            $target = readlink($path);
-
-            if ($target === false) {
-                throw new InvalidArgumentException('Unable to resolve the config symlink.');
-            }
-
-            $path = str_starts_with($target, DIRECTORY_SEPARATOR)
-                ? $target
-                : dirname($path) . DIRECTORY_SEPARATOR . $target;
-        }
-
-        return $path;
-    }
-
-    private function atomicWrite(string $path, string $content): void
-    {
-        $path = $this->writableConfigPath($path);
-        $directory = dirname($path);
-        $temporaryPath = tempnam($directory, basename($path) . '.tmp.');
-
-        if ($temporaryPath === false) {
-            throw new InvalidArgumentException('Unable to create a temporary config file.');
-        }
-
-        try {
-            if (file_put_contents($temporaryPath, $content) !== strlen($content)) {
-                throw new InvalidArgumentException('Unable to write the config file.');
-            }
-
-            if (!rename($temporaryPath, $path)) {
-                throw new InvalidArgumentException('Unable to replace the config file.');
-            }
-        } finally {
-            if (is_file($temporaryPath)) {
-                unlink($temporaryPath);
-            }
-        }
     }
 }

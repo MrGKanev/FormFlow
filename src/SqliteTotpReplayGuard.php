@@ -6,7 +6,6 @@ namespace formflow;
 
 use PDO;
 use PDOException;
-use RuntimeException;
 
 final class SqliteTotpReplayGuard implements TotpReplayGuardInterface
 {
@@ -14,25 +13,7 @@ final class SqliteTotpReplayGuard implements TotpReplayGuardInterface
 
     public function __construct(string $databasePath)
     {
-        if ($databasePath !== ':memory:') {
-            $directory = dirname($databasePath);
-
-            if (
-                !is_dir($directory)
-                && !mkdir($directory, 0775, true)
-                && !is_dir($directory)
-            ) {
-                throw new RuntimeException('Unable to create the storage directory.');
-            }
-        }
-
-        $this->pdo = new PDO('sqlite:' . $databasePath, null, null, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]);
-
-        $this->pdo->exec('PRAGMA journal_mode = WAL');
-        $this->pdo->exec('PRAGMA busy_timeout = 5000');
+        $this->pdo = SqliteConnection::open($databasePath);
         $this->createSchema();
     }
 

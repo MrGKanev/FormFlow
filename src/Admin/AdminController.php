@@ -19,6 +19,9 @@ use formflow\WebhookDeliveryRepositoryInterface;
 
 final class AdminController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     private readonly AdminSettingsService $settingsService;
 
     /**
@@ -394,18 +397,6 @@ final class AdminController
         return $this->root ?? dirname(__DIR__, 2);
     }
 
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        $token = (string) ($_POST['csrf_token'] ?? '');
-
-        return hash_equals((string) ($_SESSION['csrf_token'] ?? ''), $token);
-    }
-
     private function canUseDevBypass(): bool
     {
         // REMOTE_ADDR alone cannot prove the request is local: a reverse proxy
@@ -447,9 +438,4 @@ final class AdminController
 
     /**
      * @return array{status: int, body: mixed, redirect?: string|null, headers?: array<string, string>}
-     */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
-    }
-}
+     */}

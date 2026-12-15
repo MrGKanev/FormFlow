@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace formflow;
 
-use FilesystemIterator;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use RuntimeException;
 use Throwable;
 
@@ -52,7 +49,7 @@ final class ScheduledBackup
                 if (preg_match('/^formflow-snapshot-[a-zA-Z0-9]+$/D', $entry) && (is_file($path) || is_link($path))) {
                     unlink($path);
                 } elseif (preg_match('/^restore-[a-f0-9]{24}$/D', $entry) && is_dir($path) && !is_link($path)) {
-                    self::removeDirectory($path);
+                    DirectoryTree::remove($path);
                 }
             }
             // A killed process cannot execute finally. Remove only our own
@@ -101,19 +98,10 @@ final class ScheduledBackup
             throw $exception;
         } finally {
             if ($restoreDir !== null && is_dir($restoreDir)) {
-                self::removeDirectory($restoreDir);
+                DirectoryTree::remove($restoreDir);
             }
             flock($lock, LOCK_UN);
             fclose($lock);
         }
-    }
-
-    private static function removeDirectory(string $directory): void
-    {
-        $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-        foreach ($entries as $entry) {
-            $entry->isDir() && !$entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
-        }
-        rmdir($directory);
     }
 }

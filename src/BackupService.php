@@ -243,10 +243,7 @@ final class BackupService
                 throw new RuntimeException('Restored database failed integrity check.');
             }
         } catch (\Throwable $error) {
-            $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($targetRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-            foreach ($iterator as $entry) {
-                $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
-            }
+            DirectoryTree::remove($targetRoot, keepRoot: true);
             throw $error;
         }
         return ['files' => count($entries), 'bytes' => $bytes];

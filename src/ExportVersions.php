@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace formflow;
 
 use FilesystemIterator;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use RuntimeException;
 
 final class ExportVersions
@@ -92,15 +90,8 @@ final class ExportVersions
 
     private function remove(string $directory): void
     {
-        $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-        foreach ($entries as $entry) {
-            $removed = $entry->isDir() && !$entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
-            if (!$removed) {
-                throw new RuntimeException('Cannot prune export version.');
-            }
-        }
-        if (!rmdir($directory)) {
-            throw new RuntimeException('Cannot prune export version directory.');
+        if (!DirectoryTree::remove($directory)) {
+            throw new RuntimeException('Cannot prune export version.');
         }
     }
 }

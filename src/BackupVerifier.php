@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace formflow;
 
-use FilesystemIterator;
 use PDO;
 use PharData;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use RuntimeException;
 use Throwable;
 
@@ -88,7 +85,7 @@ final class BackupVerifier
             $result['error'] = $exception->getMessage();
         } finally {
             if ($work !== null && is_dir($work)) {
-                self::removeDirectory($work);
+                DirectoryTree::remove($work);
             }
         }
 
@@ -155,22 +152,6 @@ final class BackupVerifier
         if (!is_dir($runtime) && !mkdir($runtime, 0770, true) && !is_dir($runtime)) {
             return;
         }
-        $temporary = tempnam($runtime, 'backup-verification-');
-        if ($temporary === false) {
-            return;
-        }
-        $content = json_encode($result, JSON_THROW_ON_ERROR);
-        if (file_put_contents($temporary, $content) !== strlen($content) || !rename($temporary, $runtime . '/backup-verification.json')) {
-            @unlink($temporary);
-        }
-    }
-
-    private static function removeDirectory(string $directory): void
-    {
-        $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-        foreach ($entries as $entry) {
-            $entry->isDir() && !$entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
-        }
-        rmdir($directory);
+        AtomicFile::attempt($runtime . '/backup-verification.json', json_encode($result, JSON_THROW_ON_ERROR), 'backup-verification-');
     }
 }

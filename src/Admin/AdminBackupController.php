@@ -10,6 +10,9 @@ use Throwable;
 
 final class AdminBackupController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     public function __construct(
         private readonly AdminSettingsService $settingsService,
         private readonly string $root,
@@ -62,21 +65,5 @@ final class AdminBackupController
                 'Cache-Control' => 'no-store',
             ],
         ];
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''));
-    }
-
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    /** @return array{status: int, body: mixed, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }

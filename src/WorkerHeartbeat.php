@@ -65,7 +65,6 @@ final class WorkerHeartbeat
         if ($lock === false) {
             throw new RuntimeException('Unable to open worker status lock.');
         }
-        $temporary = false;
         try {
             if (!flock($lock, LOCK_EX)) {
                 throw new RuntimeException('Unable to lock worker status.');
@@ -73,18 +72,11 @@ final class WorkerHeartbeat
             // Merge under the lock so overlapping workers retain each other's
             // last successful run instead of writing an earlier snapshot.
             $state = $this->read($worker) + ['last_success' => null];
-            $temporary = tempnam($directory, $worker . '-');
-            if ($temporary === false) {
-                throw new RuntimeException('Unable to create worker status file.');
-            }
             $content = json_encode(array_replace($state, $changes), JSON_THROW_ON_ERROR);
-            if (file_put_contents($temporary, $content) !== strlen($content) || !rename($temporary, $path)) {
+            if (AtomicFile::attempt($path, $content, $worker . '-') !== null) {
                 throw new RuntimeException('Unable to save worker status.');
             }
         } finally {
-            if ($temporary !== false && is_file($temporary)) {
-                unlink($temporary);
-            }
             flock($lock, LOCK_UN);
             fclose($lock);
         }

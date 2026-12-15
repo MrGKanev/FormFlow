@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace formflow\Tests\Install;
 
 use formflow\Install\InstallController;
-use formflow\Install\InstallWriteSpy;
+use formflow\InstallWriteSpy;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/InstallWriteSpy.php';

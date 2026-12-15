@@ -15,6 +15,9 @@ use Throwable;
 
 final class AdminSettingsController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     public function __construct(
         private readonly AdminSettingsService $settingsService,
         private readonly SubmissionRepositoryInterface $submissions,
@@ -257,24 +260,5 @@ final class AdminSettingsController
             'storage' => is_dir($databaseDirectory) && is_writable($databaseDirectory) ? 'Writable' : 'Check storage',
             'forms' => (string) $this->formCount,
         ];
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals(
-            (string) ($_SESSION['csrf_token'] ?? ''),
-            (string) ($_POST['csrf_token'] ?? '')
-        );
-    }
-
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    /** @return array{status: int, body: string, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }

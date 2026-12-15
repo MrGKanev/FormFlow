@@ -12,6 +12,9 @@ use Throwable;
 
 final class AdminConfigController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     private readonly AdminConfigTransferService $transfer;
 
     /** @param array<string, array<string, mixed>> $forms */
@@ -148,21 +151,5 @@ final class AdminConfigController
         } catch (Throwable $rollbackException) {
             error_log('Config import rollback failed: ' . $rollbackException->getMessage());
         }
-    }
-
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''));
-    }
-
-    /** @return array{status: int, body: mixed, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }

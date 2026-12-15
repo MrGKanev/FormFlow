@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace formflow\Install;
+namespace formflow;
 
 final class InstallWriteSpy
 {

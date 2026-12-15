@@ -89,11 +89,7 @@ $autoReplyEnabled = !empty($values['auto_reply_enabled']);
         <section class="feature-panel" id="captcha-panel" data-feature-panel<?= $captchaEnabled ? '' : ' hidden' ?>>
             <div class="section-heading"><div><h2>Spam protection</h2><p class="muted">Choose the CAPTCHA provider used by this form.</p></div></div>
             <label><span>CAPTCHA provider</span><select name="captcha_provider">
-                <option value="none"<?= $captchaSelected('none') ?>>None</option>
-                <option value="turnstile"<?= $captchaSelected('turnstile') ?>>Cloudflare Turnstile</option>
-                <option value="hcaptcha"<?= $captchaSelected('hcaptcha') ?>>hCaptcha</option>
-                <option value="recaptcha"<?= $captchaSelected('recaptcha') ?>>Google reCAPTCHA v2</option>
-                <option value="friendlycaptcha"<?= $captchaSelected('friendlycaptcha') ?>>Friendly Captcha</option>
+                <?php require __DIR__ . '/_form-captcha-options.php'; ?>
             </select></label>
         </section>
 
@@ -106,41 +102,11 @@ $autoReplyEnabled = !empty($values['auto_reply_enabled']);
             <div class="section-heading"><div><h2>Notifications</h2><p class="muted">Send new submissions to selected integrations.</p></div></div>
             <fieldset class="field-picker">
             <legend>Delivery channels</legend>
-            <p class="muted">Only enabled integrations are used. Configure their endpoints in Settings → Integrations.</p>
-            <div class="option-grid">
-                <?php foreach (['discord' => 'Discord', 'slack' => 'Slack', 'telegram' => 'Telegram', 'generic' => 'Generic webhook'] as $channel => $label): ?>
-                    <label class="checkbox-label option-check">
-                        <input type="checkbox" name="delivery_channels[]" value="<?= $channel ?>"<?= in_array($channel, $deliveryChannels, true) ? ' checked' : '' ?>>
-                        <span><?= $label ?></span>
-                    </label>
-                <?php endforeach; ?>
-            </div>
+            <?php require __DIR__ . '/_form-delivery-channels.php'; ?>
             </fieldset>
             <details class="nested-options"><summary>Custom destinations</summary>
             <h3>Per-form integration overrides</h3>
-            <p class="muted">Leave blank to use the global endpoint for a selected channel.</p>
-            <div class="form-grid">
-                <label>
-                    <span>Discord webhook URL <small><?= $globalStatus('discord_webhook_url') ?></small></span>
-                    <input type="url" name="discord_webhook_url" value="<?= $value('discord_webhook_url') ?>" placeholder="https://discord.com/api/webhooks/...">
-                </label>
-                <label>
-                    <span>Slack webhook URL <small><?= $globalStatus('slack_webhook_url') ?></small></span>
-                    <input type="url" name="slack_webhook_url" value="<?= $value('slack_webhook_url') ?>" placeholder="https://hooks.slack.com/services/...">
-                </label>
-                <label>
-                    <span>Generic webhook URL <small><?= $globalStatus('generic_webhook_url') ?></small></span>
-                    <input type="url" name="generic_webhook_url" value="<?= $value('generic_webhook_url') ?>" placeholder="https://hooks.example.com/formflow">
-                </label>
-                <label>
-                    <span>Telegram bot token <small><?= $globalStatus('telegram_bot_token') ?></small></span>
-                    <input type="text" name="telegram_bot_token" value="<?= $value('telegram_bot_token') ?>">
-                </label>
-                <label>
-                    <span>Telegram chat ID <small><?= $globalStatus('telegram_chat_id') ?></small></span>
-                    <input type="text" name="telegram_chat_id" value="<?= $value('telegram_chat_id') ?>">
-                </label>
-            </div>
+            <?php require __DIR__ . '/_form-integration-overrides.php'; ?>
             </details>
         </section>
 

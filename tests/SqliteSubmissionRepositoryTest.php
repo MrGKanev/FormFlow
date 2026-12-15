@@ -292,14 +292,14 @@ final class SqliteSubmissionRepositoryTest extends TestCase
         $this->assertSame([], $repository->findByIds([0, -1]));
     }
 
-    public function testFindForExportAppliesSearchAndStatusFilters(): void
+    public function testIterateForExportAppliesSearchAndStatusFilters(): void
     {
         $repository = new SqliteSubmissionRepository(':memory:');
         $repository->create('contact', ['email' => 'ada@example.com'], null, 'received');
         $repository->create('contact', ['email' => 'ada@example.com'], null, 'failed');
         $repository->create('support', ['email' => 'ada@example.com'], null, 'received');
 
-        $rows = $repository->findForExport('contact', 'received', 'ada@example.com');
+        $rows = iterator_to_array($repository->iterateForExport('contact', 'received', 'ada@example.com'), false);
 
         $this->assertCount(1, $rows);
         $this->assertSame('contact', $rows[0]['form_id']);

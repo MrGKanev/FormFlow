@@ -6,7 +6,6 @@ vendor
 storage/*.sqlite
 storage/*.sqlite-*
 storage/uploads/*
-docs/superpowers
 .superpowers
 .remember
 

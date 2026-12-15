@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace formflow\Admin;
 
+use formflow\AtomicFile;
 use formflow\HealthReport;
+use formflow\StringLists;
 use InvalidArgumentException;
 
 final class AdminSettingsService
@@ -266,7 +268,7 @@ final class AdminSettingsService
         foreach ([$this->envPath, $this->adminConfigPath, $this->securityConfigPath] as $path) {
             if ($path !== null) {
                 try {
-                    $target = $this->writableConfigPath($path);
+                    $target = AtomicFile::resolve($path);
                 } catch (InvalidArgumentException) {
                     continue; // The write itself will report an unresolvable path.
                 }
@@ -286,7 +288,7 @@ final class AdminSettingsService
         } catch (\Throwable $exception) {
             foreach ($snapshots as $target => $content) {
                 try {
-                    $content === null ? is_file($target) && unlink($target) : $this->atomicWrite($target, $content);
+                    $content === null ? is_file($target) && unlink($target) : AtomicFile::write($target, $content);
                 } catch (\Throwable $restoreFailure) {
                     error_log('Settings rollback failed for ' . basename($target) . ': ' . $restoreFailure->getMessage());
                 }
@@ -360,7 +362,7 @@ final class AdminSettingsService
             }
         }
 
-        $this->atomicWrite($this->envPath, implode(PHP_EOL, $lines) . PHP_EOL);
+        AtomicFile::write($this->envPath, implode(PHP_EOL, $lines) . PHP_EOL);
     }
 
     /** @return array<string, mixed> */
@@ -382,9 +384,9 @@ final class AdminSettingsService
     public function securityFromConfig(array $config): array
     {
         return [
-            'blocked_ips' => $this->validatedIpEntries(implode(PHP_EOL, $this->stringList($config['blocked_ips'] ?? []))),
-            'trusted_proxies' => $this->validatedIpEntries(implode(PHP_EOL, $this->stringList($config['trusted_proxies'] ?? []))),
-            'trusted_ip_headers' => $this->validatedTrustedHeaders(implode(PHP_EOL, $this->stringList($config['trusted_ip_headers'] ?? [
+            'blocked_ips' => $this->validatedIpEntries(implode(PHP_EOL, StringLists::from($config['blocked_ips'] ?? []))),
+            'trusted_proxies' => $this->validatedIpEntries(implode(PHP_EOL, StringLists::from($config['trusted_proxies'] ?? []))),
+            'trusted_ip_headers' => $this->validatedTrustedHeaders(implode(PHP_EOL, StringLists::from($config['trusted_ip_headers'] ?? [
                 'HTTP_CF_CONNECTING_IP',
                 'HTTP_X_FORWARDED_FOR',
                 'HTTP_X_REAL_IP',
@@ -439,7 +441,7 @@ final class AdminSettingsService
         $content .= "    ],\n";
         $content .= "];\n";
 
-        $this->atomicWrite($this->securityConfigPath, $content);
+        AtomicFile::write($this->securityConfigPath, $content);
 
         if (function_exists('opcache_invalidate')) {
             opcache_invalidate($this->securityConfigPath, true);
@@ -537,7 +539,7 @@ final class AdminSettingsService
         $content .= "    ],\n";
         $content .= "];\n";
 
-        $this->atomicWrite($this->adminConfigPath, $content);
+        AtomicFile::write($this->adminConfigPath, $content);
 
         if (function_exists('opcache_invalidate')) {
             opcache_invalidate($this->adminConfigPath, true);
@@ -547,7 +549,7 @@ final class AdminSettingsService
     /** @return list<string> */
     private function validatedIpEntries(string $value): array
     {
-        $entries = $this->lines($value);
+        $entries = StringLists::lines($value);
 
         foreach ($entries as $entry) {
             if (str_contains($entry, '/')) {
@@ -576,7 +578,7 @@ final class AdminSettingsService
     /** @return list<string> */
     private function validatedTrustedHeaders(string $value): array
     {
-        $headers = $this->lines($value);
+        $headers = StringLists::lines($value);
         $allowed = [
             'HTTP_CF_CONNECTING_IP',
             'HTTP_X_FORWARDED_FOR',
@@ -592,51 +594,6 @@ final class AdminSettingsService
         return $headers;
     }
 
-    /** @return list<string> */
-    private function lines(string $value): array
-    {
-        $lines = preg_split('/\R/', $value) ?: [];
-        $result = [];
-
-        foreach ($lines as $line) {
-            $line = trim($line);
-
-            if ($line === '' || in_array($line, $result, true)) {
-                continue;
-            }
-
-            $result[] = $line;
-        }
-
-        return $result;
-    }
-
-    /** @return list<string> */
-    private function stringList(mixed $value): array
-    {
-        if (is_string($value)) {
-            return $this->lines($value);
-        }
-
-        if (!is_array($value)) {
-            return [];
-        }
-
-        $result = [];
-
-        foreach ($value as $entry) {
-            $entry = trim((string) $entry);
-
-            if ($entry === '' || in_array($entry, $result, true)) {
-                continue;
-            }
-
-            $result[] = $entry;
-        }
-
-        return $result;
-    }
-
     private function isHttpUrl(string $value): bool
     {
         if (!filter_var($value, FILTER_VALIDATE_URL)) {
@@ -646,51 +603,5 @@ final class AdminSettingsService
         $scheme = parse_url($value, PHP_URL_SCHEME);
 
         return $scheme === 'http' || $scheme === 'https';
-    }
-
-    private function writableConfigPath(string $path): string
-    {
-        for ($depth = 0; is_link($path); $depth++) {
-            if ($depth >= 16) {
-                throw new InvalidArgumentException('Config symlink chain is too long.');
-            }
-
-            $target = readlink($path);
-
-            if ($target === false) {
-                throw new InvalidArgumentException('Unable to resolve the config symlink.');
-            }
-
-            $path = str_starts_with($target, DIRECTORY_SEPARATOR)
-                ? $target
-                : dirname($path) . DIRECTORY_SEPARATOR . $target;
-        }
-
-        return $path;
-    }
-
-    private function atomicWrite(string $path, string $content): void
-    {
-        $path = $this->writableConfigPath($path);
-        $directory = dirname($path);
-        $temporaryPath = tempnam($directory, basename($path) . '.tmp.');
-
-        if ($temporaryPath === false) {
-            throw new InvalidArgumentException('Unable to create a temporary config file.');
-        }
-
-        try {
-            if (file_put_contents($temporaryPath, $content) !== strlen($content)) {
-                throw new InvalidArgumentException('Unable to write the config file.');
-            }
-
-            if (!rename($temporaryPath, $path)) {
-                throw new InvalidArgumentException('Unable to replace the config file.');
-            }
-        } finally {
-            if (is_file($temporaryPath)) {
-                unlink($temporaryPath);
-            }
-        }
     }
 }

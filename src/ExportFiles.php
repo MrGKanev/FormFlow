@@ -78,18 +78,9 @@ final class ExportFiles
 
     public static function write(string $path, string $content): void
     {
-        $temporary = tempnam(dirname($path), '.export-');
-        if ($temporary === false) {
-            throw new RuntimeException('Cannot create export temporary file.');
-        }
-        try {
-            if (file_put_contents($temporary, $content) !== strlen($content) || !rename($temporary, $path)) {
-                throw new RuntimeException('Cannot atomically write export file.');
-            }
-        } finally {
-            if (is_file($temporary)) {
-                unlink($temporary);
-            }
+        $error = AtomicFile::attempt($path, $content, '.export-');
+        if ($error !== null) {
+            throw new RuntimeException($error);
         }
     }
 }

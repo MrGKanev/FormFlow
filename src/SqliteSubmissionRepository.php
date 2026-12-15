@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace formflow;
 
 use PDO;
-use RuntimeException;
 
 final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, SubmissionNotesRepositoryInterface, SubmissionApprovalRepositoryInterface, SubmissionHistoryRepositoryInterface
 {
@@ -19,26 +18,7 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
 
     public function __construct(string $databasePath, private readonly string $uploadDirectory = '')
     {
-        if ($databasePath !== ':memory:') {
-            $directory = dirname($databasePath);
-
-            if (
-                !is_dir($directory)
-                && !mkdir($directory, 0775, true)
-                && !is_dir($directory)
-            ) {
-                throw new RuntimeException('Unable to create the storage directory.');
-            }
-        }
-
-        $this->pdo = new PDO('sqlite:' . $databasePath, null, null, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]);
-
-        $this->pdo->exec('PRAGMA journal_mode = WAL');
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-        $this->pdo->exec('PRAGMA busy_timeout = 5000');
+        $this->pdo = SqliteConnection::open($databasePath, true);
 
         $this->createSchema();
     }
@@ -403,26 +383,6 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         return $statement->fetchAll();
     }
 
-    public function findForExport(
-        ?string $formId,
-        ?string $status,
-        ?string $search = null,
-        ?string $dateFrom = null,
-        ?string $dateTo = null,
-        ?string $tag = null
-    ): array
-    {
-        [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo, $tag);
-
-        $statement = $this->pdo->prepare(
-            'SELECT * FROM submissions' . $where . '
-             ORDER BY created_at DESC, id DESC'
-        );
-        $statement->execute($params);
-
-        return $statement->fetchAll();
-    }
-
     public function iterateForExport(?string $formId, ?string $status, ?string $search = null, ?string $dateFrom = null, ?string $dateTo = null, ?string $tag = null): iterable
     {
         [$where, $params] = $this->buildFilter($formId, $status, $search, $dateFrom, $dateTo, $tag);
@@ -441,11 +401,6 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         }
         $statement = $this->pdo->prepare('UPDATE submissions SET publication_approval = :approval WHERE id = :id');
         $statement->execute(['approval' => $approval, 'id' => $submissionId]);
-    }
-
-    public function iterateApproved(string $formId): iterable
-    {
-        return $this->iteratePublic($formId, ExportConfig::normalize(null));
     }
 
     public function iteratePublic(string $formId, array $config): iterable
@@ -527,21 +482,6 @@ final class SqliteSubmissionRepository implements MailRetryRepositoryInterface, 
         $statement->bindValue(':status', 'failed', PDO::PARAM_STR);
         $statement->bindValue(':limit', max(1, $limit), PDO::PARAM_INT);
         $statement->execute();
-
-        return $statement->fetchAll();
-    }
-
-    public function findPendingMail(int $limit = 100, bool $includeFailed = false): array
-    {
-        $statuses = $includeFailed ? ['pending_mail', 'failed'] : ['pending_mail'];
-        $placeholders = implode(', ', array_fill(0, count($statuses), '?'));
-        $statement = $this->pdo->prepare(
-            'SELECT * FROM submissions
-             WHERE status IN (' . $placeholders . ')
-             ORDER BY CASE WHEN status = \'pending_mail\' THEN 0 ELSE 1 END ASC, mail_attempted_at ASC, created_at ASC, id ASC
-             LIMIT ?'
-        );
-        $statement->execute([...$statuses, max(1, $limit)]);
 
         return $statement->fetchAll();
     }

@@ -13,6 +13,9 @@ use formflow\SubmissionNotesRepositoryInterface;
 use formflow\WebhookDeliveryRepositoryInterface;
 final class AdminSubmissionController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     private const PER_PAGE = 20;
 
     private readonly AdminSubmissionService $service;
@@ -537,14 +540,6 @@ final class AdminSubmissionController
         return $path === $root || str_starts_with($path, $root . DIRECTORY_SEPARATOR);
     }
 
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals(
-            (string) ($_SESSION['csrf_token'] ?? ''),
-            (string) ($_POST['csrf_token'] ?? '')
-        );
-    }
-
     /** @return list<array{actor: string, event: string, detail: string, created_at: string}> */
     private function historyFor(int $submissionId): array
     {
@@ -586,16 +581,5 @@ final class AdminSubmissionController
         if ($changes !== []) {
             $this->recordHistory($submissionId, $changes[0] === 'notes updated' ? 'notes' : 'tags', implode('; ', $changes));
         }
-    }
-
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    /** @return array{status: int, body: string, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }

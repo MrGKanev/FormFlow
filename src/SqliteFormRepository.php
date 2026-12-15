@@ -13,25 +13,7 @@ final class SqliteFormRepository implements FormConfigRepositoryInterface
 
     public function __construct(string $databasePath)
     {
-        if ($databasePath !== ':memory:') {
-            $directory = dirname($databasePath);
-
-            if (
-                !is_dir($directory)
-                && !mkdir($directory, 0775, true)
-                && !is_dir($directory)
-            ) {
-                throw new RuntimeException('Unable to create the storage directory.');
-            }
-        }
-
-        $this->pdo = new PDO('sqlite:' . $databasePath, null, null, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]);
-
-        $this->pdo->exec('PRAGMA journal_mode = WAL');
-        $this->pdo->exec('PRAGMA busy_timeout = 5000');
+        $this->pdo = SqliteConnection::open($databasePath);
 
         $this->createSchema();
     }
@@ -56,35 +38,25 @@ final class SqliteFormRepository implements FormConfigRepositoryInterface
 
     public function create(string $formId, array $config): void
     {
-        $now = Clock::nowIso();
-
-        $statement = $this->pdo->prepare(
-            'INSERT INTO forms (form_id, config_json, created_at, updated_at)
-             VALUES (:form_id, :config_json, :created_at, :updated_at)'
-        );
-
-        $statement->execute([
-            'form_id' => $formId,
-            'config_json' => json_encode(
-                $config,
-                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
-            ),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
+        $this->save($formId, $config, '');
     }
 
     public function update(string $formId, array $config): void
     {
+        $this->save($formId, $config, ' ON CONFLICT(form_id) DO UPDATE SET
+                config_json = excluded.config_json,
+                updated_at = excluded.updated_at');
+    }
+
+    /** @param array<string, mixed> $config */
+    private function save(string $formId, array $config, string $onConflict): void
+    {
+        $now = Clock::nowIso();
+
         $statement = $this->pdo->prepare(
             'INSERT INTO forms (form_id, config_json, created_at, updated_at)
-             VALUES (:form_id, :config_json, :created_at, :updated_at)
-             ON CONFLICT(form_id) DO UPDATE SET
-                config_json = excluded.config_json,
-                updated_at = excluded.updated_at'
+             VALUES (:form_id, :config_json, :created_at, :updated_at)' . $onConflict
         );
-
-        $now = Clock::nowIso();
 
         $statement->execute([
             'form_id' => $formId,

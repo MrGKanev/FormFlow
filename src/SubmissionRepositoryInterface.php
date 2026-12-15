@@ -56,16 +56,6 @@ interface SubmissionRepositoryInterface
         ?string $tag = null
     ): array;
 
-    /** @return list<array<string, mixed>> */
-    public function findForExport(
-        ?string $formId,
-        ?string $status,
-        ?string $search = null,
-        ?string $dateFrom = null,
-        ?string $dateTo = null,
-        ?string $tag = null
-    ): array;
-
     /** @return iterable<array<string, mixed>> */
     public function iterateForExport(
         ?string $formId,
@@ -84,9 +74,6 @@ interface SubmissionRepositoryInterface
 
     /** @return list<array<string, mixed>> */
     public function findFailed(int $limit = 100): array;
-
-    /** @return list<array<string, mixed>> */
-    public function findPendingMail(int $limit = 100, bool $includeFailed = false): array;
 
     /** @return list<array<string, mixed>> */
     public function deliveryLog(int $limit = 100, int $offset = 0): array;

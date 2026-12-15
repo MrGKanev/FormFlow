@@ -11,6 +11,9 @@ use InvalidArgumentException;
 
 final class AdminUserController
 {
+    use HandlesAdminRequests;
+    use RecordsAudit;
+
     public function __construct(
         private readonly ?AdminUserRepositoryInterface $adminUsers,
         private readonly AdminSettingsService $settingsService,
@@ -42,7 +45,7 @@ final class AdminUserController
                     $password = (string) ($_POST['password'] ?? '');
                     $totpSecret = trim((string) ($_POST['totp_secret'] ?? ''));
 
-                    if (!preg_match('/^[A-Za-z0-9_.@-]{3,80}$/', $username)) {
+                    if (!preg_match('/^[A-Za-z0-9_.@-]{3,80}$/D', $username)) {
                         throw new InvalidArgumentException('Username must be 3-80 characters: letters, numbers, dot, dash, underscore, or @.');
                     }
 
@@ -77,21 +80,5 @@ final class AdminUserController
             'csrfToken' => $_SESSION['csrf_token'],
             'bootstrapUsername' => $this->settingsService->currentSettings()['admin_username'] ?? 'admin',
         ], 'Admin users');
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''));
-    }
-
-    private function recordAudit(string $action, string $detail): void
-    {
-        $this->auditLog?->record($this->auth->username(), $action, $detail);
-    }
-
-    /** @return array{status: int, body: mixed, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }

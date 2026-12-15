@@ -25,7 +25,7 @@ final class SubmissionPayloadFormatter
     {
         if (is_array($value) && ($value['type'] ?? null) === 'upload') {
             $name = trim((string) ($value['original_name'] ?? 'upload'));
-            $size = isset($value['size_bytes']) ? self::humanBytes((int) $value['size_bytes']) : '';
+            $size = isset($value['size_bytes']) ? ByteSize::human((int) $value['size_bytes']) : '';
             $mimeType = trim((string) ($value['mime_type'] ?? ''));
 
             $details = array_values(array_filter([$size, $mimeType], static fn (string $detail): bool => $detail !== ''));
@@ -38,24 +38,5 @@ final class SubmissionPayloadFormatter
         }
 
         return trim((string) $value);
-    }
-
-    private static function humanBytes(int $bytes): string
-    {
-        $units = ['B', 'KB', 'MB', 'GB'];
-        $value = (float) max(0, $bytes);
-        $unit = 'B';
-
-        foreach ($units as $unit) {
-            if ($value < 1024 || $unit === 'GB') {
-                break;
-            }
-
-            $value /= 1024;
-        }
-
-        return $unit === 'B'
-            ? (string) max(0, $bytes) . ' B'
-            : number_format($value, 1) . ' ' . $unit;
     }
 }

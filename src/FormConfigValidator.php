@@ -61,7 +61,7 @@ final class FormConfigValidator
         $recipient = trim((string) ($input['recipient'] ?? ''));
         self::assertRecipient($recipient);
 
-        $allowedOrigins = self::lines((string) ($input['allowed_origins'] ?? ''));
+        $allowedOrigins = StringLists::lines((string) ($input['allowed_origins'] ?? ''));
 
         if ($allowedOrigins === []) {
             throw new InvalidArgumentException('Add at least one allowed origin.');
@@ -110,7 +110,7 @@ final class FormConfigValidator
             $config['notification_overrides'] = $notificationOverrides;
         }
 
-        $blockedPatterns = self::lines((string) ($input['blocked_patterns'] ?? ''));
+        $blockedPatterns = StringLists::lines((string) ($input['blocked_patterns'] ?? ''));
 
         if ($blockedPatterns !== []) {
             $config['blocked_patterns'] = $blockedPatterns;
@@ -136,7 +136,7 @@ final class FormConfigValidator
         $recipient = trim((string) ($config['recipient'] ?? ''));
         self::assertRecipient($recipient);
 
-        $allowedOrigins = self::stringList($config['allowed_origins'] ?? []);
+        $allowedOrigins = StringLists::from($config['allowed_origins'] ?? []);
 
         if ($requireAllowedOrigins && $allowedOrigins === []) {
             throw new InvalidArgumentException('Add at least one allowed origin.');
@@ -186,7 +186,7 @@ final class FormConfigValidator
             $normalized['success_redirect'] = $successRedirect;
         }
 
-        $blockedPatterns = self::stringList($config['blocked_patterns'] ?? []);
+        $blockedPatterns = StringLists::from($config['blocked_patterns'] ?? []);
 
         if ($blockedPatterns !== []) {
             $normalized['blocked_patterns'] = $blockedPatterns;
@@ -360,7 +360,7 @@ final class FormConfigValidator
     {
         $allowedExtensions = array_map(
             static fn (string $extension): string => strtolower(ltrim($extension, '.')),
-            self::lines((string) ($input['upload_allowed_extensions'] ?? ''))
+            StringLists::lines((string) ($input['upload_allowed_extensions'] ?? ''))
         );
 
         self::assertAllowedExtensions($allowedExtensions);
@@ -381,7 +381,7 @@ final class FormConfigValidator
         $uploads = is_array($uploads) ? $uploads : [];
         $allowedExtensions = array_map(
             static fn (string $extension): string => strtolower(ltrim($extension, '.')),
-            self::stringList($uploads['allowed_extensions'] ?? [])
+            StringLists::from($uploads['allowed_extensions'] ?? [])
         );
 
         self::assertAllowedExtensions($allowedExtensions);
@@ -453,7 +453,7 @@ final class FormConfigValidator
 
     private static function assertFormId(string $formId): void
     {
-        if (!preg_match('/^[a-z0-9][a-z0-9_-]{1,63}$/', $formId)) {
+        if (!preg_match('/^[a-z0-9][a-z0-9_-]{1,63}$/D', $formId)) {
             throw new InvalidArgumentException('Form ID must be 2-64 lowercase letters, numbers, dashes, or underscores.');
         }
     }
@@ -486,7 +486,7 @@ final class FormConfigValidator
     private static function assertAllowedExtensions(array $extensions): void
     {
         foreach ($extensions as $extension) {
-            if (!preg_match('/^[a-z0-9]{1,16}$/', $extension)) {
+            if (!preg_match('/^[a-z0-9]{1,16}$/D', $extension)) {
                 throw new InvalidArgumentException('Allowed file extensions must contain only letters and numbers.');
             }
         }
@@ -511,51 +511,6 @@ final class FormConfigValidator
         $name = trim($name);
 
         return mb_substr($name !== '' ? $name : 'Untitled form', 0, 120);
-    }
-
-    /** @return list<string> */
-    private static function stringList(mixed $value): array
-    {
-        if (is_string($value)) {
-            return self::lines($value);
-        }
-
-        if (!is_array($value)) {
-            return [];
-        }
-
-        $result = [];
-
-        foreach ($value as $entry) {
-            $entry = trim((string) $entry);
-
-            if ($entry === '' || in_array($entry, $result, true)) {
-                continue;
-            }
-
-            $result[] = $entry;
-        }
-
-        return $result;
-    }
-
-    /** @return list<string> */
-    private static function lines(string $value): array
-    {
-        $lines = preg_split('/\R/', $value) ?: [];
-        $result = [];
-
-        foreach ($lines as $line) {
-            $line = trim($line);
-
-            if ($line === '' || in_array($line, $result, true)) {
-                continue;
-            }
-
-            $result[] = $line;
-        }
-
-        return $result;
     }
 
     private static function isHttpUrl(string $value): bool

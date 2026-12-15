@@ -9,6 +9,8 @@ use InvalidArgumentException;
 
 final class AdminWhitelistController
 {
+    use HandlesAdminRequests;
+
     /** @param list<string> $configuredIps */
     public function __construct(
         private readonly AdminWhitelistRepositoryInterface $whitelistRepository,
@@ -59,16 +61,5 @@ final class AdminWhitelistController
             'configuredIps' => $this->configuredIps,
             'csrfToken' => $_SESSION['csrf_token'],
         ], 'IP whitelist');
-    }
-
-    private function verifyCsrfToken(): bool
-    {
-        return hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''));
-    }
-
-    /** @return array{status: int, body: mixed, redirect: null} */
-    private function htmlResponse(int $status, string $body): array
-    {
-        return ['status' => $status, 'body' => $body, 'redirect' => null];
     }
 }
