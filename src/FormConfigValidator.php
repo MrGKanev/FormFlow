@@ -27,12 +27,17 @@ use InvalidArgumentException;
  *     export: array<string, mixed>,
  *     success_redirect?: string,
  *     notification_overrides?: array<string, string>,
- *     blocked_patterns?: list<string>
+ *     blocked_patterns?: list<string>,
+ *     honeypot_field?: string,
+ *     min_fill_seconds?: int
  * }
  */
 final class FormConfigValidator
 {
     private const CAPTCHA_PROVIDERS = ['none', 'turnstile', 'hcaptcha', 'recaptcha', 'friendlycaptcha'];
+    /** Names the submission handler treats as its own; a honeypot may not shadow them. */
+    public const RESERVED_FIELDS = ['_key', '_website', '_ts', 'cf-turnstile-response', 'h-captcha-response', 'g-recaptcha-response', 'frc-captcha-response', 'csrf_token'];
+    private const MAX_MIN_FILL_SECONDS = 600;
     private const DELIVERY_CHANNELS = ['discord', 'slack', 'telegram', 'generic'];
     private const WEBHOOK_OVERRIDE_FIELDS = [
         'discord_webhook_url',
@@ -109,6 +114,8 @@ final class FormConfigValidator
             $config['blocked_patterns'] = $blockedPatterns;
         }
 
+        self::applySpamChecks($config, $input);
+
         $config['auto_reply'] = self::autoReplyFromAdminInput($input);
         $config['export'] = ExportConfig::normalize(null);
 
@@ -182,6 +189,8 @@ final class FormConfigValidator
             $normalized['blocked_patterns'] = $blockedPatterns;
         }
 
+        self::applySpamChecks($normalized, $config);
+
         $notificationOverrides = self::notificationOverrides(
             is_array($config['notification_overrides'] ?? null) ? $config['notification_overrides'] : []
         );
@@ -194,6 +203,27 @@ final class FormConfigValidator
         $normalized['export'] = ExportConfig::normalize($config['export'] ?? null);
 
         return $normalized;
+    }
+
+    /**
+     * Optional extra spam checks, absent unless configured.
+     *
+     * @param array<string, mixed> $target
+     * @param array<string, mixed> $input
+     */
+    private static function applySpamChecks(array &$target, array $input): void
+    {
+        $honeypot = trim((string) ($input['honeypot_field'] ?? ''));
+        if ($honeypot !== '') {
+            if (preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/D', $honeypot) !== 1 || in_array($honeypot, self::RESERVED_FIELDS, true)) {
+                throw new InvalidArgumentException('Honeypot field must be a simple unused field name (letters, numbers, dash, underscore).');
+            }
+            $target['honeypot_field'] = $honeypot;
+        }
+        $minimum = min(self::MAX_MIN_FILL_SECONDS, (int) ($input['min_fill_seconds'] ?? 0));
+        if ($minimum > 0) {
+            $target['min_fill_seconds'] = $minimum;
+        }
     }
 
     private static function rulesText(mixed $value, bool $routing): string

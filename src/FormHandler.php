@@ -55,7 +55,27 @@ final class FormHandler
         // through the per-IP or (shared, form-wide) daily submission budget.
         $this->assertApiKey($formId, !empty($config['require_api_key']));
 
-        if (!empty($_POST['_website'])) {
+        $honeypotField = (string) ($config['honeypot_field'] ?? '');
+        $minimumFill = (int) ($config['min_fill_seconds'] ?? 0);
+        $honeypotTriggered = !empty($_POST['_website']) || ($honeypotField !== '' && !empty($_POST[$honeypotField]));
+        // The page stamps `_ts` (unix seconds) when it renders the form. It is
+        // client-supplied, so this only deters bots that submit instantly. A
+        // missing or malformed stamp is treated as a bot; a plausible but too
+        // recent one (or a client clock ahead of ours) gets a visible error so a
+        // human is not silently dropped.
+        $tooFast = false;
+        $invalidStamp = false;
+        if ($minimumFill > 0 && !$honeypotTriggered) {
+            $stamp = (string) ($_POST['_ts'] ?? '');
+            $invalidStamp = preg_match('/^[0-9]{1,12}$/D', $stamp) !== 1;
+            $tooFast = !$invalidStamp && Clock::nowTimestamp() - (int) $stamp < $minimumFill;
+        }
+
+        if ($tooFast) {
+            return HttpResponse::json(422, ['success' => false, 'message' => 'Please wait a moment before submitting the form.']);
+        }
+
+        if ($honeypotTriggered || $invalidStamp) {
             if ($this->rateLimiter->reserveBlockedLog($formId)) {
                 try {
                     $honeypotFields = $this->extractFields($_POST);
@@ -64,7 +84,7 @@ final class FormHandler
                 }
 
                 $location = !empty($config['geolocation_enabled']) ? $this->geoLocation?->lookup($this->clientIp()) : null;
-                $this->repository->create($formId, $honeypotFields, $ipHash, 'blocked_honeypot', $location['country'] ?? null, $location['city'] ?? null);
+                $this->repository->create($formId, $honeypotFields, $ipHash, $honeypotTriggered ? 'blocked_honeypot' : 'blocked_spam', $location['country'] ?? null, $location['city'] ?? null);
             }
 
             return HttpResponse::json(
@@ -74,7 +94,7 @@ final class FormHandler
             );
         }
 
-        $textFields = $this->extractFields($_POST);
+        $textFields = $this->extractFields($_POST, $honeypotField);
         $fields = array_merge(
             $textFields,
             $this->extractUploadedFiles($_FILES, $config['uploads'])
@@ -277,14 +297,14 @@ final class FormHandler
      * @param array<string, mixed> $input
      * @return array<string, string>
      */
-    private function extractFields(array $input): array
+    private function extractFields(array $input, string $honeypotField = ''): array
     {
         $result = [];
 
         foreach ($input as $field => $value) {
             $field = (string) $field;
 
-            if ($this->isSystemField($field)) {
+            if ($this->isSystemField($field) || ($honeypotField !== '' && $field === $honeypotField)) {
                 continue;
             }
 
@@ -557,6 +577,7 @@ final class FormHandler
         return in_array($field, [
             '_key',
             '_website',
+            '_ts',
             'cf-turnstile-response',
             'h-captcha-response',
             'g-recaptcha-response',

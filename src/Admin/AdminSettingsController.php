@@ -88,6 +88,12 @@ final class AdminSettingsController
                 $settings = $this->settingsService->settingsFromInput(array_merge($this->currentSettings(), $_POST));
                 $this->settingsService->writeSettings($settings);
                 $this->recordAudit('settings.update', 'Updated global settings.');
+                if ((string) ($settings['new_admin_password'] ?? '') !== '') {
+                    // The credential fingerprint changed, so this session is no
+                    // longer valid; do not let its id outlive the old password.
+                    $this->auth->logout();
+                    session_regenerate_id(true);
+                }
             } catch (InvalidArgumentException $exception) {
                 return $this->htmlResponse(422, $this->renderSettings($exception->getMessage(), $_POST, false));
             }

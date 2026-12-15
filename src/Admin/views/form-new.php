@@ -161,6 +161,8 @@ $autoReplyEnabled = !empty($values['auto_reply_enabled']);
             <label class="checkbox-label"><input type="checkbox" name="require_api_key" value="1"<?= $values === [] || !empty($values['require_api_key']) ? ' checked' : '' ?>><span>Require API key</span></label>
             <label class="checkbox-label"><input type="checkbox" name="geolocation_enabled" value="1"<?= !empty($values['geolocation_enabled']) ? ' checked' : '' ?>><span>Save approximate country and city (requires a GeoLite database)</span></label>
             <label class="span-2"><span>Blocked patterns</span><textarea name="blocked_patterns" rows="3" placeholder="viagra&#10;&lt;a href="><?= $value('blocked_patterns') ?></textarea></label>
+            <label><span>Honeypot field name (optional)</span><input type="text" name="honeypot_field" maxlength="64" pattern="[A-Za-z][A-Za-z0-9_-]*" value="<?= $value('honeypot_field') ?>"></label>
+            <label><span>Minimum fill time in seconds (0 = off)</span><input type="number" name="min_fill_seconds" min="0" max="600" value="<?= $value('min_fill_seconds', '0') ?>"></label>
             <?php require __DIR__ . '/_form-rules.php'; ?>
         </div>
     </details>

@@ -34,12 +34,31 @@ Thresholds: `DELIVERY_QUEUE_MAX_AGE_SECONDS` (900), `DELIVERY_WORKER_MAX_AGE_SEC
 `DELIVERY_FAILED_THRESHOLD` (1). Email alerts need SMTP + `DELIVERY_ALERT_EMAIL`.
 External checks: `GET /api/delivery-status` with `Authorization: Bearer $OPERATIONS_API_TOKEN` (503 when unhealthy).
 
+`GET /health` is public and unauthenticated. With `Accept: application/json` (or `?format=json`) it returns
+`status` (`ok`/`degraded`), `database.status` (`ok`, `unavailable`, `not_initialized`), `mail_queue` and
+`webhook_queue` (`pending`, `oldest_pending_age_seconds`; mail also `failed`) and `backup`
+(`last_success_at`, `verification` of `ok`/`failed`/`unknown`, `verified_at`). It answers 503 only when the
+database cannot be read; queue age and backup state are informational, use `delivery:check` or
+`/api/delivery-status` to alert on them. It never contains recipients, paths, error text or secrets.
+
 ## Backup
 
 ```bash
 php bin/formflow backup:create --output=/private/backups/formflow.tar
 php bin/formflow backup:restore --input=/private/backups/formflow.tar --target=/empty/dir
 ```
+
+Verify the newest backup (restores it into a scratch directory, runs `PRAGMA integrity_check`,
+compares every table's row count with the counts recorded in the archive manifest, and records the result
+in `storage/runtime/backup-verification.json`; exit 1 on failure):
+
+```bash
+php bin/formflow backup:verify --directory=/private/backups [--notify]
+```
+
+`--notify` emails `DELIVERY_ALERT_EMAIL` on failure (once per hour while unchanged, plus one recovery
+message), like `delivery:check`. Run it from cron, e.g. daily after the backup. Archives made before this
+feature have no recorded counts: integrity is still checked, counts are not compared.
 
 Contains database, uploads, config **and credentials** — unencrypted, keep private. Requests wait
 (up to 10 s, then 503) while a backup holds the lock `storage/runtime/operations.lock`.

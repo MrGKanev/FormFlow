@@ -7,6 +7,7 @@ namespace formflow;
 final class AdminAuth
 {
     private const RATE_LIMIT_FORM_ID = 'admin_login';
+    private const USER_RATE_LIMIT_FORM_ID = 'admin_login_user';
     /** @var array{type: string, id: int|string, username: string, fingerprint: string}|null */
     private ?array $authenticatedIdentity = null;
 
@@ -37,6 +38,15 @@ final class AdminAuth
         );
 
         if ($exceededLimit !== null) {
+            return 'locked';
+        }
+
+        // Per-account limit on top of the per-IP one, so a botnet spreading
+        // guesses over many addresses still hits a ceiling. Names are hashed and
+        // normalised; unknown names are counted too, which keeps lockout from
+        // revealing which accounts exist.
+        $userKey = hash('sha256', 'admin-login-user:' . mb_strtolower(trim($username)));
+        if ($this->rateLimiter->consume(self::USER_RATE_LIMIT_FORM_ID, $userKey, $this->windowMinutes, $this->maxAttempts, PHP_INT_MAX) !== null) {
             return 'locked';
         }
 

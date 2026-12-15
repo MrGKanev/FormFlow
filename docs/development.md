@@ -14,6 +14,13 @@ docker build --load -t formflow-test .
 python3 tests/Smoke/docker_operations.py --image=formflow-test
 ```
 
+## Schema versions
+
+`SqliteSubmissionRepository` tracks one-off migrations with `PRAGMA user_version` (`SCHEMA_VERSION`).
+A migration runs under `BEGIN IMMEDIATE`, re-checks the version inside the lock and raises it in the same
+transaction, so parallel workers start safely. Databases from before versioning (version 0) rebuild the
+search index once. Bump the constant and gate the new step on it; a higher stored version is left alone.
+
 ## Releases
 
 `composer.json` `version` is the single source (`php bin/formflow --version`).

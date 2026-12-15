@@ -33,6 +33,7 @@ Docker: `docker compose up -d --build` (see [Setup](docs/setup.md)).
 |---|---|
 | [Setup](docs/setup.md) | Install, Docker, admin access, per-form and global configuration |
 | [Operations](docs/operations.md) | Queues, workers, monitoring, backup, retention/GDPR, analytics API |
+| [Webhooks](docs/webhooks.md) | Signed outgoing webhooks and how to verify them |
 | [Exports](docs/exports.md) | Public exports, Git sync, S3/SFTP/Cloudflare, scheduling, incremental mode |
 | [Development](docs/development.md) | Tests, static analysis, releases |
 

@@ -35,10 +35,12 @@ final class AdminRecoveryTest extends AdminTestCase
                 'password' => 'new-bootstrap-password',
                 'csrf_token' => $tokenCsrf,
             ];
+            $sessionBefore = session_id();
 
             $post = $controller->handle('admin/recovery');
 
             $this->assertSame(302, $post['status']);
+            $this->assertNotSame($sessionBefore, session_id());
             $env = (string) file_get_contents($files['env']);
             $this->assertStringContainsString("RECOVERY_TOKEN_HASH=''", $env);
             preg_match("/ADMIN_PASSWORD_HASH='([^']+)'/", $env, $matches);

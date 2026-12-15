@@ -29,6 +29,37 @@ final class FormConfigValidatorTest extends TestCase
         ], $config['uploads']);
     }
 
+    public function testExtraSpamChecksAreOffByDefaultAndNormalizedWhenConfigured(): void
+    {
+        $base = ['recipient' => 'hello@example.com', 'allowed_origins' => ['https://example.com']];
+        $default = FormConfigValidator::normalize('contact', $base);
+        $this->assertArrayNotHasKey('honeypot_field', $default);
+        $this->assertArrayNotHasKey('min_fill_seconds', $default);
+
+        $config = FormConfigValidator::normalize('contact', $base + ['honeypot_field' => ' nickname ', 'min_fill_seconds' => '4']);
+        $this->assertSame('nickname', $config['honeypot_field']);
+        $this->assertSame(4, $config['min_fill_seconds']);
+        $this->assertSame(600, FormConfigValidator::normalize('contact', $base + ['min_fill_seconds' => 99999])['min_fill_seconds']);
+        $this->assertArrayNotHasKey('min_fill_seconds', FormConfigValidator::normalize('contact', $base + ['min_fill_seconds' => -3]));
+
+        [, $admin] = FormConfigValidator::fromAdminInput(['recipient' => 'hello@example.com', 'allowed_origins' => 'https://example.com', 'honeypot_field' => 'nickname', 'min_fill_seconds' => '3'], 'contact');
+        $this->assertSame('nickname', $admin['honeypot_field']);
+        $this->assertSame(3, $admin['min_fill_seconds']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function reservedOrInvalidHoneypotNames(): array
+    {
+        return ['bad chars' => ['a b'], 'starts with digit' => ['1abc'], 'reserved' => ['_website'], 'timestamp' => ['_ts'], 'captcha' => ['cf-turnstile-response']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('reservedOrInvalidHoneypotNames')]
+    public function testRejectsInvalidOrReservedHoneypotNames(string $name): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        FormConfigValidator::normalize('contact', ['recipient' => 'hello@example.com', 'allowed_origins' => ['https://example.com'], 'honeypot_field' => $name]);
+    }
+
     public function testGeolocationCanBeEnabledAndDisabledInFormSettings(): void
     {
         $input = ['recipient' => 'hello@example.com', 'allowed_origins' => 'https://example.com', 'geolocation_enabled' => '1'];

@@ -358,6 +358,8 @@ final class AdminController
             ]);
             $this->recordAudit('recovery.password_reset', 'Bootstrap password reset with recovery token.');
             unset($_SESSION['recovery_token']);
+            $this->auth->logout();
+            session_regenerate_id(true);
 
             return ['status' => 302, 'body' => '', 'redirect' => '/admin/login'];
         }

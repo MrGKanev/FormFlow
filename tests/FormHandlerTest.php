@@ -664,6 +664,64 @@ final class FormHandlerTest extends TestCase
         $this->assertSame('blocked_honeypot', $row['status']);
     }
 
+    public function testConfiguredHoneypotFieldBlocksSilentlyAndStaysOutOfPayload(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $sender = new FakeMailSender();
+        $handler = $this->makeHandler(['contact' => $this->contactForm(['captcha_provider' => 'none', 'honeypot_field' => 'nickname'])], $sender, repository: $repository);
+
+        $_POST = ['email' => 'bot@example.com', 'message' => 'spam', 'nickname' => 'filled by bot'];
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $this->assertSame([], $sender->sentMessages);
+        $this->assertSame('blocked_honeypot', $repository->find(1)['status']);
+
+        $_POST = ['email' => 'ada@example.com', 'message' => 'Hello', 'nickname' => ''];
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $this->assertCount(1, $sender->sentMessages);
+        $this->assertArrayNotHasKey('nickname', $sender->sentMessages[0]['fields']);
+        $this->assertStringNotContainsString('nickname', $repository->find(2)['payload']);
+    }
+
+    public function testMinimumFillTimeBlocksBotsAndWarnsFastHumans(): void
+    {
+        $repository = new SqliteSubmissionRepository(':memory:');
+        $sender = new FakeMailSender();
+        $handler = $this->makeHandler(['contact' => $this->contactForm(['captcha_provider' => 'none', 'min_fill_seconds' => 5])], $sender, repository: $repository);
+        $post = ['email' => 'ada@example.com', 'message' => 'Hello'];
+
+        // A missing or malformed stamp looks like a bot: silent fake success, logged.
+        foreach ([[], ['_ts' => 'abc']] as $extra) {
+            $_POST = $post + $extra;
+            $this->assertSame(200, $handler->handle('contact')['status']);
+        }
+        $this->assertSame(2, $repository->count('contact', 'blocked_spam'));
+        // A real but too recent (or future) stamp may be a fast human: visible error, nothing stored.
+        foreach ([(string) time(), (string) (time() + 3600)] as $stamp) {
+            $_POST = $post + ['_ts' => $stamp];
+            $result = $handler->handle('contact');
+            $this->assertSame(422, $result['status']);
+            $this->assertFalse($result['body']['success']);
+        }
+        $this->assertSame([], $sender->sentMessages);
+        $this->assertSame(2, $repository->count('contact', null));
+
+        $_POST = $post + ['_ts' => (string) (time() - 30)];
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $this->assertCount(1, $sender->sentMessages);
+        $this->assertArrayNotHasKey('_ts', $sender->sentMessages[0]['fields']);
+    }
+
+    public function testFillTimeIsNotCheckedByDefault(): void
+    {
+        $sender = new FakeMailSender();
+        $handler = $this->makeHandler(['contact' => $this->contactForm(['captcha_provider' => 'none'])], $sender);
+        $_POST = ['email' => 'ada@example.com', 'message' => 'Hello', '_ts' => (string) time()];
+
+        $this->assertSame(200, $handler->handle('contact')['status']);
+        $this->assertCount(1, $sender->sentMessages);
+        $this->assertArrayNotHasKey('_ts', $sender->sentMessages[0]['fields']);
+    }
+
     public function testBlockedLogBudgetIsSharedAcrossSpamTypesAndDoesNotConsumeDeliveryQuota(): void
     {
         $repository = new SqliteSubmissionRepository(':memory:');

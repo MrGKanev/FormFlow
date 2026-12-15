@@ -138,6 +138,38 @@ final class AdminFormPagesTest extends AdminTestCase
         $this->assertFalse($forms[$formId]['auto_reply']['enabled']);
     }
 
+    public function testSpamCheckSettingsAreSavedAndShownOnTheEditPage(): void
+    {
+        $formRepository = new SqliteFormRepository(':memory:');
+        $controller = $this->makeController(formRepository: $formRepository);
+        $this->login($controller);
+        $controller->handle('admin/forms/new');
+
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [
+            'csrf_token' => $this->csrfToken(),
+            'form_id' => 'spammy',
+            'recipient' => 'a@example.com',
+            'allowed_origins' => 'https://example.com',
+            'honeypot_field' => 'nickname',
+            'min_fill_seconds' => '4',
+        ];
+        $this->assertSame(302, $controller->handle('admin/forms/new')['status']);
+        $stored = $formRepository->all()['spammy'];
+        $this->assertSame('nickname', $stored['honeypot_field']);
+        $this->assertSame(4, $stored['min_fill_seconds']);
+
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_POST = [];
+        $editor = $this->makeController(forms: ['spammy' => $stored], formRepository: $formRepository);
+        $this->login($editor);
+        $page = $editor->handle('admin/forms/spammy/edit');
+        $this->assertStringContainsString('name="honeypot_field"', $page['body']);
+        $this->assertStringContainsString('value="nickname"', $page['body']);
+        $this->assertStringContainsString('name="min_fill_seconds"', $page['body']);
+        $this->assertStringContainsString('value="4"', $page['body']);
+    }
+
     public function testNewFormPageDoesNotPreselectDeliveryChannels(): void
     {
         $controller = $this->makeController();

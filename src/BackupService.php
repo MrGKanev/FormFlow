@@ -121,7 +121,7 @@ final class BackupService
                 $bytes += $size;
             }
             $this->validateSnapshotUploads($snapshot, array_keys($manifest));
-            $archive->addFromString('manifest.json', json_encode(['version' => 1, 'database' => $databaseName, 'files' => $manifest], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT));
+            $archive->addFromString('manifest.json', json_encode(['version' => 1, 'database' => $databaseName, 'tables' => self::tableCounts($snapshot), 'files' => $manifest], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT));
             return ['files' => count($files), 'bytes' => $bytes];
         } catch (\Throwable $error) {
             if (is_file($archivePath)) {
@@ -250,6 +250,27 @@ final class BackupService
             throw $error;
         }
         return ['files' => count($entries), 'bytes' => $bytes];
+    }
+
+    /**
+     * Row count of every table, recorded so a later restore can be compared against it.
+     *
+     * @return array<string, int>
+     */
+    public static function tableCounts(string $databasePath): array
+    {
+        $pdo = new PDO('sqlite:' . $databasePath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\\' ORDER BY name");
+        if ($tables === false) {
+            throw new RuntimeException('Cannot list database tables.');
+        }
+        $counts = [];
+        foreach ($tables->fetchAll(PDO::FETCH_COLUMN) as $table) {
+            $count = $pdo->query('SELECT COUNT(*) FROM "' . str_replace('"', '""', (string) $table) . '"');
+            $counts[(string) $table] = $count === false ? throw new RuntimeException('Cannot count table rows.') : (int) $count->fetchColumn();
+        }
+
+        return $counts;
     }
 
     /** @param list<string> $archivedNames */

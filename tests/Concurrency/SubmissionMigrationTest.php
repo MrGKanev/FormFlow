@@ -88,6 +88,7 @@ final class SubmissionMigrationTest extends TestCase
             self::assertSame(['pending', 'pending', 'pending'], $pdo->query('SELECT publication_approval FROM submissions ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
             self::assertSame('pending_mail', $pdo->query('SELECT status FROM submissions WHERE id = 1')->fetchColumn());
             self::assertNull($pdo->query('SELECT geo_country FROM submissions WHERE id = 1')->fetchColumn());
+            self::assertSame(1, (int) $pdo->query('PRAGMA user_version')->fetchColumn());
             self::assertSame(3, (int) $pdo->query('SELECT COUNT(*) FROM submissions_search')->fetchColumn());
             self::assertSame(3, (int) $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('submissions_search_ai', 'submissions_search_au', 'submissions_search_ad')")->fetchColumn());
             if ($oldSearchIndex) {

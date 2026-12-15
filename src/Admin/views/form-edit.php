@@ -92,6 +92,14 @@ $globalStatus = static fn (string $key): string => (string) ($integrationSetting
             <span>Blocked patterns</span>
             <textarea name="blocked_patterns" rows="3"><?= $value('blocked_patterns') ?></textarea>
         </label>
+        <label>
+            <span>Honeypot field name (optional)</span>
+            <input type="text" name="honeypot_field" maxlength="64" pattern="[A-Za-z][A-Za-z0-9_-]*" value="<?= $value('honeypot_field') ?>">
+        </label>
+        <label>
+            <span>Minimum fill time in seconds (0 = off)</span>
+            <input type="number" name="min_fill_seconds" min="0" max="600" value="<?= $value('min_fill_seconds', '0') ?>">
+        </label>
         <?php require __DIR__ . '/_form-rules.php'; ?>
         <label>
             <span>Max upload size (MB)</span>

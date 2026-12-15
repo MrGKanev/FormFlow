@@ -194,6 +194,43 @@ final class CurlHttpClientTest extends TestCase
         );
     }
 
+    public function testSignedTransportAddsTimestampAndHmacOverTimestampAndBody(): void
+    {
+        $transport = new CurlWebhookTransport(static fn (string $host): array => ['93.184.216.34'], 'topsecret');
+        CurlSpy::$statusCode = 200;
+        $before = time();
+        $this->assertNull($transport->deliver('https://hooks.example.test/incoming', ['form_id' => 'contact'], 'ff-signed')->error);
+        $headers = [];
+        foreach (CurlSpy::$options[CURLOPT_HTTPHEADER] as $line) {
+            [$name, $value] = explode(': ', $line, 2);
+            $headers[$name] = $value;
+        }
+        $this->assertGreaterThanOrEqual($before, (int) $headers['X-FormFlow-Timestamp']);
+        $this->assertLessThanOrEqual(time(), (int) $headers['X-FormFlow-Timestamp']);
+        $body = (string) CurlSpy::$options[CURLOPT_POSTFIELDS];
+        $this->assertSame('sha256=' . hash_hmac('sha256', $headers['X-FormFlow-Timestamp'] . '.' . $body, 'topsecret'), $headers['X-FormFlow-Signature']);
+        $this->assertStringNotContainsString('topsecret', implode("\n", CurlSpy::$options[CURLOPT_HTTPHEADER]));
+    }
+
+    public function testUnsignedTransportSendsNoSignatureHeaders(): void
+    {
+        (new CurlWebhookTransport(static fn (string $host): array => ['93.184.216.34']))->deliver('https://hooks.example.test/incoming', [], 'ff-plain');
+        $this->assertSame([], preg_grep('/^X-FormFlow-(Signature|Timestamp):/', CurlSpy::$options[CURLOPT_HTTPHEADER]));
+    }
+
+    public function testTransportReadsSigningSecretFromEnvironment(): void
+    {
+        putenv('WEBHOOK_SIGNING_SECRET=from-env');
+        try {
+            $transport = CurlWebhookTransport::fromEnvironment(static fn (string $host): array => ['93.184.216.34']);
+            $transport->deliver('https://hooks.example.test/incoming', [], 'ff-env');
+            $joined = implode("\n", CurlSpy::$options[CURLOPT_HTTPHEADER]);
+            $this->assertStringContainsString('X-FormFlow-Signature: sha256=', $joined);
+        } finally {
+            putenv('WEBHOOK_SIGNING_SECRET');
+        }
+    }
+
     public function testDetailedTransportClassifiesFailuresAndCapturesRetryAfter(): void
     {
         $transport = new CurlWebhookTransport(static fn (string $host): array => ['93.184.216.34']);
